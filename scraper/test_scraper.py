@@ -73,6 +73,12 @@ bad = m.match_existing_hr({"COMPANY": "Z", "JOB TITLE": "T", "HR EMAIL": "x@getn
 check("disposable email and dummy phone are dropped", bad["HR EMAIL"] == m.NOT_DISCLOSED and bad["HR PHONE"] == m.NOT_DISCLOSED and bad["HR CONTACT"] == m.NOT_DISCLOSED and "not disclosed" in bad["VERIFICATION"].lower())
 gen = m.match_existing_hr({"COMPANY": "Z", "JOB TITLE": "T", "HR EMAIL": "careers@z.com"}, None)
 check("generic mailbox keeps the 'generic email' label", gen["VERIFICATION"] == "Unverified (generic email)")
+
+# placeholder HR rows ("Not found") must not count as HR data
+fake_idx = {"by_url": {"https://x/jobs/view/a-123456789": {"HR NAME": "", "HR TITLE": "", "HR EMAIL": "", "HR PHONE": "", "HR PROFILE URL": ""}},
+            "by_company_job": {}, "by_company": {}, "count": 1}
+nf = m.match_existing_hr({"JOB TITLE": "T", "COMPANY": "Z", "JOB URL": "https://x/jobs/view/a-123456789", "HR NAME": "Not found"}, fake_idx)
+check("'Not found' HR name is not scored and gives no match", "HR MATCH" not in nf and nf["HR NAME"] == m.NOT_DISCLOSED and m.score_lead({"COMPANY": "Z", "JOB TITLE": "T", "HR NAME": "Not found"}) == 20)
 # end to end with fake network
 out = m.run_master_job_army("Python Developer in Hyderabad", limit=5, fetch=fake_fetch, hr_index=idx, use_browser_fallback=False, pause=0)
 names = [x["COMPANY"] for x in out]

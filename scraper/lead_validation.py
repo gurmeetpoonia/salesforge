@@ -30,7 +30,8 @@ _LABEL_RE = re.compile(r"[A-Za-z0-9-]+")
 
 
 def is_blank(value) -> bool:
-    return str(value if value is not None else "").strip().lower() in ("", "nan", "none", "null", "not disclosed")
+    return str(value if value is not None else "").strip().lower() in (
+        "", "nan", "none", "null", "not disclosed", "not found", "n/a", "na", "-", "--", "unknown")
 
 
 def validate_email(value) -> str:

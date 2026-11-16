@@ -35,8 +35,7 @@ class ScrapeRequest(BaseModel):
 
 
 def clean(value) -> str:
-    v = str(value).strip() if value is not None else ""
-    return NOT_DISCLOSED if v.lower() in ("", "nan", "none") else v
+    return NOT_DISCLOSED if is_blank(value) else str(value).strip()
 
 
 def search_hr_file(query: str, search_type: str, limit) -> list:

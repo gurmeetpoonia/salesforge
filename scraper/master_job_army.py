@@ -141,7 +141,7 @@ def match_existing_hr(lead: Dict[str, Any], hr_index: Dict[str, Any]) -> Dict[st
         for kind, found in (("url", hr_index["by_url"].get(url)),
                             ("company+title", hr_index["by_company_job"].get((company, title))),
                             ("company", hr_index["by_company"].get(company))):
-            if found:
+            if found and any(found.values()):  # a row whose HR columns are all blank/"Not found" is no match
                 hr, match_kind = found, kind
                 break
     if hr:
@@ -240,11 +240,13 @@ def discover_guest(keywords: str, location: str, max_pages: int, fetch: Fetcher 
     """Walk the guest search API page by page until max_pages or `want` jobs are collected."""
     found: List[Dict[str, str]] = []
     seen = set()
+    offset = 0  # LinkedIn returns ~10 cards per call (not 25), so advance by what we really got
     for page_no in range(max_pages):
         params = urllib.parse.urlencode({"keywords": keywords, "location": location,
-                                         "start": page_no * PAGE_SIZE, "f_TPR": "r2592000"})
+                                         "start": offset, "f_TPR": "r2592000"})
         markup = fetch(f"{GUEST_SEARCH}?{params}")
         cards = parse_search_cards(markup)
+        offset += len(cards)
         new = 0
         for job in cards:
             key = job_id_from_url(job["url"]) or job["url"]
