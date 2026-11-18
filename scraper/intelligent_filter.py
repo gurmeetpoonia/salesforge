@@ -137,10 +137,13 @@ def apply_filter(leads: List[Dict[str, Any]], mode: str = "any") -> Tuple[List[D
     dupes = sum(1 for l in annotated if l["LEAD_CLASS"] == "Duplicate")
     note = ""
     if removed:
-        parts = [f"{removed} of {len(annotated)} leads removed by the intelligent tool: no valid email or mobile"]
+        nocontact = removed - expired - dupes
+        parts = []
+        if nocontact > 0:
+            parts.append(f"{nocontact} no valid email or mobile")
         if expired:
             parts.append(f"{expired} expired")
         if dupes:
             parts.append(f"{dupes} duplicate")
-        note = ", ".join(parts) + f" [{engine}]."
+        note = f"{removed} of {len(annotated)} leads removed by the intelligent tool: " + ", ".join(parts) + f" [{engine}]."
     return kept, note
