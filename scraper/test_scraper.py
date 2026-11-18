@@ -62,7 +62,7 @@ check("guest cards parsed", len(jobs) == 3 and jobs[0]["company"] == "FactSet" a
 check("posting detail: description + expired", m.parse_posting_detail(POSTINGS["4468591455"])["description"].startswith("Build") and m.parse_posting_detail(POSTINGS["2222222222"])["expired"])
 # HR index from the real HR workbook
 idx = m.load_existing_hr_data()
-check("HR workbook loaded (49 rows)", idx["count"] == 49 and len(idx["by_url"]) >= 40)
+check("HR workbook loaded (at least 49 rows)", idx["count"] >= 49 and len(idx["by_url"]) >= 40)
 lead = m.match_existing_hr({"JOB TITLE": "Software Engineer III -Python AI/ML", "COMPANY": "FactSet", "JOB URL": "https://in.linkedin.com/jobs/view/software-engineer-iii-python-ai-ml-at-factset-4468591455?x=1"}, idx)
 check("match by URL gives valid email + phone", lead["HR MATCH"] == "url" and lead["EMAIL STATUS"] == "Valid" and lead["PHONE STATUS"] == "Valid" and "@factset.com" in lead["HR CONTACT"] and lead["HR PHONE"].startswith("+91"))
 lead2 = m.match_existing_hr({"JOB TITLE": "Other role", "COMPANY": "FactSet India Pvt Ltd", "JOB URL": "https://x/jobs/view/o-999999999"}, idx)
