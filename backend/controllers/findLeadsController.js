@@ -127,10 +127,12 @@ const getFindLeadsStatus = asyncHandler(async (req, res) => {
     );
 
     const leads = resultStr ? JSON.parse(resultStr) : [];
+    const note = (await redisClient.get(`find-leads-note:${jobId}`)) || "";
 
     return response.success(res, {
       status: "done",
       leads,
+      note,
     });
   }
 

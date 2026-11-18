@@ -71,6 +71,7 @@ const Leads = () => {
   const [findJobId, setFindJobId] = useState(null);
   const [findStatus, setFindStatus] = useState("idle");
   const [findResults, setFindResults] = useState([]);
+  const [findNote, setFindNote] = useState("");
   const [findSelected, setFindSelected] = useState([]);
   const findFailCount = useRef(0);
 
@@ -158,6 +159,7 @@ const Leads = () => {
           if (res.status === "done") {
             setFindStatus("done");
             setFindResults(res.leads || []);
+            setFindNote(res.note || "");
             clearInterval(timer);
           } else if (res.status === "error") {
             setFindStatus("error");
@@ -190,6 +192,7 @@ const Leads = () => {
     try {
       setFindStatus("running");
       setFindResults([]);
+      setFindNote("");
       setFindSelected([]);
       findFailCount.current = 0;
 
@@ -696,6 +699,11 @@ const Leads = () => {
 
             {findStatus === "done" && (
               <div className="flex flex-col gap-4">
+                {findNote && (
+                  <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                    {findNote}
+                  </p>
+                )}
                 <div className="flex justify-between items-center">
                   <p className={`text-sm ${subtext}`}>
                     Found {findResults.length} leads

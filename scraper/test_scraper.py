@@ -117,6 +117,24 @@ try:
     r = c.get(f"/scrape/{jid}").json()
     check("API job search ('all') returns scraper leads", r["status"] == "done" and len(r["results"]) == 2)
     check("API rejects bad search_type", c.post("/scrape", json={"query": "x", "search_type": "zzz"}).status_code == 400)
+    # smart search: never a silent "0 leads"
+    class Req:  # minimal stand-in for ScrapeRequest
+        def __init__(self, q, t="all"):
+            self.query, self.search_type, self.limit, self.location, self.max_pages, self.headful = q, t, 10, "", 2, False
+    main.run_master_job_army = lambda **kw: []
+    res, note = main.smart_search(Req("factset"))
+    check("smart search: empty LinkedIn falls back to HR company match + note", len(res) >= 1 and "HR records matching the company" in note)
+    res, note = main.smart_search(Req("someone-who-does-not-exist-zzz"))
+    check("smart search: nothing anywhere -> empty list with an explaining note", res == [] and "No jobs found on LinkedIn" in note)
+    res, note = main.smart_search(Req("aranjan@factset.com"))
+    check("smart search: an email query looks up the HR data", len(res) == 1 and note == "")
+    def boom(**kw):
+        raise RuntimeError("HTTP 429")
+    main.run_master_job_army = boom
+    res, note = main.smart_search(Req("zzz-nothing-zzz"))
+    check("smart search: LinkedIn error is reported in the note, no crash", res == [] and "429" in note)
+    res, note = main.smart_search(Req("zzz-nothing-zzz", "company"))
+    check("smart search: HR search with no match explains why", res == [] and "No HR record" in note)
 except ImportError as e:
     print("[SKIP] FastAPI tests:", e)
 

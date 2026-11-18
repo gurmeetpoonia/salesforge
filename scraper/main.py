@@ -82,21 +82,48 @@ def search_hr_file(query: str, search_type: str, limit) -> list:
     return results
 
 
+def smart_search(req: ScrapeRequest):
+    """Return (results, note). `note` explains an empty result so the UI never just says "0 leads"."""
+    stype = req.search_type or "all"
+    query = req.query.strip()
+    if stype in ("name", "email", "company"):
+        results = search_hr_file(query, stype, req.limit)
+        note = "" if results else f"No HR record in our HR data matches this {stype}: '{query}'."
+        return results, note
+    # "all": an email is looked up in the HR data, everything else is a LinkedIn job search.
+    if "@" in query:
+        results = search_hr_file(query, "email", req.limit)
+        return results, ("" if results else f"No HR record with the email '{query}'.")
+    linkedin_error = ""
+    try:
+        results = run_master_job_army(
+            search_query=query,
+            headful=bool(req.headful),
+            limit=req.limit,
+            location=req.location or "",
+            max_pages=int(req.max_pages or 2),
+        )
+    except Exception as e:  # LinkedIn blocked / network error: fall back to the HR data
+        results, linkedin_error = [], str(e)
+    if results:
+        return results, ""
+    # LinkedIn gave nothing: the text may be a company or an HR name, so try the HR data.
+    for kind in ("company", "name"):
+        hr_results = search_hr_file(query, kind, req.limit)
+        if hr_results:
+            return hr_results, f"No LinkedIn jobs found for '{query}'; showing HR records matching the {kind}."
+    reason = f" ({linkedin_error})" if linkedin_error else ""
+    return [], (f"No jobs found on LinkedIn for '{query}'{reason} and no HR record matches it. "
+                "LinkedIn may be limiting requests - try again in a few minutes, or search a job title "
+                "like 'Python Developer in Hyderabad'.")
+
+
 def run_job(job_id: str, req: ScrapeRequest):
     jobs[job_id]["status"] = "running"
     try:
-        stype = req.search_type or "all"
-        if stype in ("name", "email", "company"):
-            results = search_hr_file(req.query, stype, req.limit)
-        else:
-            results = run_master_job_army(
-                search_query=req.query,
-                headful=bool(req.headful),
-                limit=req.limit,
-                location=req.location or "",
-                max_pages=int(req.max_pages or 2),
-            )
+        results, note = smart_search(req)
         jobs[job_id]["results"] = results
+        jobs[job_id]["note"] = note
         jobs[job_id]["status"] = "done"
     except Exception as e:
         jobs[job_id]["error"] = str(e)
@@ -113,7 +140,7 @@ def start_scrape(req: ScrapeRequest, background_tasks: BackgroundTasks):
     if req.search_type not in (None, "all", "name", "email", "company"):
         raise HTTPException(status_code=400, detail="Invalid search_type")
     job_id = str(uuid.uuid4())
-    jobs[job_id] = {"status": "queued", "results": [], "error": None}
+    jobs[job_id] = {"status": "queued", "results": [], "error": None, "note": ""}
     background_tasks.add_task(run_job, job_id, req)
     return {"job_id": job_id, "status": "queued"}
 

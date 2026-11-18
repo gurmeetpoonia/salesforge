@@ -47,6 +47,11 @@ const worker = new Worker(
           JSON.stringify(leads),
           { EX: 3600 }
         );
+        await redisClient.set(
+          `find-leads-note:${job.id}`,
+          data.note || "",
+          { EX: 3600 }
+        );
         return { status: "done", count: leads.length };
       }
       if (data.status === "error") {
