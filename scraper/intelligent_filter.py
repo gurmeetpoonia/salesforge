@@ -119,6 +119,7 @@ def evaluate(leads: List[Dict[str, Any]], mode: str = "any") -> Tuple[List[Dict[
             "TOOL_SELECTED": bool(r.get("selected")), "SELECTION_REASON": r.get("selection_reason", ""),
             "LEAD_CLASS": r.get("lead_class", ""), "CLASS_REASON": r.get("class_reason", ""),
             "TOOL_SCORE": r.get("score", 0.0), "TOOL_ENGINE": engine,
+            "TOOL_EMAIL_STATUS": r.get("email_status", ""), "TOOL_PHONE_STATUS": r.get("phone_status", ""),
         })
         annotated.append(lead)
     return annotated, engine

@@ -6,6 +6,7 @@ import os
 import uuid
 
 from lead_validation import NOT_DISCLOSED, is_blank, score_lead, verification_label
+from company_discovery import discover
 from intelligent_filter import apply_filter, filter_enabled
 from master_job_army import HR_EXCEL_FILE, match_existing_hr, run_master_job_army
 
@@ -143,6 +144,44 @@ def run_job(job_id: str, req: ScrapeRequest):
     except Exception as e:
         jobs[job_id]["error"] = str(e)
         jobs[job_id]["status"] = "error"
+
+
+class DiscoverRequest(BaseModel):
+    query: str
+    location: Optional[str] = ""
+    max_companies: Optional[int] = 20
+    max_pages: Optional[int] = 2
+    selection: Optional[str] = "any"
+
+
+def run_discovery(job_id: str, req: DiscoverRequest):
+    """Pilot: jobs -> companies with no HR contact -> public website contacts -> intelligent tool."""
+    jobs[job_id]["status"] = "running"
+    try:
+        scraped = run_master_job_army(search_query=req.query, limit=None, location=req.location or "",
+                                      max_pages=int(req.max_pages or 2))
+        found, stats = discover(scraped, int(req.max_companies or 20))
+        note = (f"Company discovery: {stats['companies_without_contact']} companies without an HR contact, "
+                f"{stats['discovered']} with public contacts, {stats['domain_not_found']} website not found, "
+                f"{stats['nothing_public']} nothing published.")
+        results, filter_note = apply_filter(found, req.selection or "any")
+        jobs[job_id]["results"] = results
+        jobs[job_id]["note"] = " ".join(n for n in (note, filter_note) if n)
+        jobs[job_id]["stats"] = stats
+        jobs[job_id]["status"] = "done"
+    except Exception as e:
+        jobs[job_id]["error"] = str(e)
+        jobs[job_id]["status"] = "error"
+
+
+@app.post("/discover")
+def start_discovery(req: DiscoverRequest, background_tasks: BackgroundTasks):
+    if not req.query.strip():
+        raise HTTPException(status_code=400, detail="query is required")
+    job_id = str(uuid.uuid4())
+    jobs[job_id] = {"status": "queued", "results": [], "error": None, "note": ""}
+    background_tasks.add_task(run_discovery, job_id, req)
+    return {"job_id": job_id, "status": "queued"}  # read the result with GET /scrape/{job_id}
 
 
 @app.get("/")

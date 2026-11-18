@@ -179,6 +179,67 @@ try:
     srv.shutdown(); srv.server_close()
     check("tool URL down -> falls back to the local tool, no crash", ifl.evaluate(mixed)[1] in ("tool-local", "built-in"))
     del os.environ["INTELLIGENT_TOOL_URL"]
+    # company discovery (fake website fetcher, no network)
+    import company_discovery as cd
+    sites = {
+        "https://www.zentechsolutions.com": "<title>Zentech Solutions - IT services</title>",
+        "https://www.zentechsolutions.com/contact": 'Mail <a href="mailto:careers@zentechsolutions.com">us</a>, sales@zentechsolutions.com, other@elsewhere.com, logo@zentechsolutions.com.png call +91 98765 01234',
+        "https://www.phoneonlyco.com": "<title>PhoneOnly Co</title>",
+        "https://www.phoneonlyco.com/contact-us": "Reach us +91 91234 56780",
+    }
+    fake = lambda url: sites.get(url, "")
+    jobs_in = [
+        {"COMPANY": "Zentech Solutions Pvt Ltd", "JOB TITLE": "Python Dev", "AREA / LOCATION": "Pune", "JOB URL": "u1", "HR CONTACT": m.NOT_DISCLOSED},
+        {"COMPANY": "Zentech Solutions", "JOB TITLE": "QA", "AREA / LOCATION": "Pune", "JOB URL": "u2", "HR CONTACT": m.NOT_DISCLOSED},
+        {"COMPANY": "PhoneOnly Co", "JOB TITLE": "Dev", "HR CONTACT": m.NOT_DISCLOSED},
+        {"COMPANY": "Ghost Corp", "JOB TITLE": "Dev", "HR CONTACT": m.NOT_DISCLOSED},
+        {"COMPANY": "HasHR Inc", "JOB TITLE": "Dev", "HR CONTACT": "a.b@hashr.com"},
+    ]
+    cos = cd.collect_companies(jobs_in)
+    check("discovery: companies deduplicated, ones with an HR contact skipped", [c["company"] for c in cos] == ["Zentech Solutions Pvt Ltd", "PhoneOnly Co", "Ghost Corp"] and len(cos[0]["positions"]) == 2)
+    check("discovery: domain found by homepage name match, unknown company gives None", cd.find_domain("Zentech Solutions Pvt Ltd", fake) == "zentechsolutions.com" and cd.find_domain("Ghost Corp", fake) is None)
+    pc = cd.extract_public_contacts("zentechsolutions.com", fake)
+    check("discovery: only same-domain emails, HR-like first, no image names, phone normalised", pc["emails"][0] == "careers@zentechsolutions.com" and "other@elsewhere.com" not in pc["emails"] and not any(e.endswith(".png") for e in pc["emails"]) and pc["phones"] == ["+919876501234"])
+    found, st = cd.discover(jobs_in, 20, fake, pause=0)
+    by = {l["COMPANY"]: l for l in found}
+    check("discovery: stats count discovered / domain not found", st["discovered"] == 2 and st["domain_not_found"] == 1 and st["companies_without_contact"] == 3)
+    check("discovery: public mailbox is generic (not CRM-savable) and score is capped", by["Zentech Solutions Pvt Ltd"]["EMAIL STATUS"] == "Generic" and "generic email" in by["Zentech Solutions Pvt Ltd"]["VERIFICATION"] and all(l["SCORE"] <= 70 for l in found))
+    kept, dn = ifl.apply_filter(found)
+    check("discovery: leads pass through the intelligent tool, source is the company website", len(kept) == 2 and all(k["SOURCE"] == "Company website" and k["TOOL_SELECTED"] for k in kept))
+    check("discovery: phone-only company has no email contact", by["PhoneOnly Co"]["HR EMAIL"] == m.NOT_DISCLOSED and by["PhoneOnly Co"]["HR PHONE"] == "+919123456780")
+    # Apollo-by-hand pilot: worksheet + ingest
+    import pilot, shutil, tempfile, pandas as _pd
+    from pathlib import Path
+    _tmp = Path(tempfile.mkdtemp())
+    ws = _tmp / "ws.xlsx"
+    n = pilot.make_worksheet(jobs_in, 20, ws, find_dom=lambda c: "zentechsolutions.com" if "Zentech" in c else "")
+    wdf = _pd.read_excel(ws)
+    check("pilot worksheet: unique companies without HR contact, domain filled when known", n == 3 and list(wdf["Company"])[0] == "Zentech Solutions Pvt Ltd" and wdf.loc[0, "Company Domain"] == "zentechsolutions.com" and wdf.loc[0, "Open Positions"] == 2)
+    hr_copy = _tmp / "hr.xlsx"
+    shutil.copy(m.HR_EXCEL_FILE, hr_copy)
+    base = _pd.read_excel(hr_copy)
+    known = next(str(e) for e in base["HR Email"] if isinstance(e, str) and "@" in e)
+    filled = _pd.DataFrame([
+        {"Company": "Zentech Solutions", "HR Name": "Priya Sharma", "HR Title": "Talent Acquisition", "HR Email": "priya.sharma@gmail.com", "Mobile NO:": "9123456780", "Apollo Verified": "Yes", "Job Title": "Python Dev"},
+        {"Company": "Beta Labs", "HR Name": "Ravi K", "HR Email": "ravi.k@betalabs.com", "Mobile NO:": "9123456781", "Apollo Verified": "", "Job Title": "Dev"},
+        {"Company": "Gamma Corp", "HR Email": "hr@gammacorp.com", "Apollo Verified": "Yes", "Job Title": "Dev"},
+        {"Company": "Delta Inc", "HR Name": "Dee", "HR Email": known, "Mobile NO:": "9123456782", "Apollo Verified": "Yes", "Job Title": "Dev"},
+        {"Company": "Empty Co"},
+    ])
+    sheet = _tmp / "filled.xlsx"
+    filled.to_excel(sheet, index=False)
+    dry = pilot.ingest_sheet(sheet, hr_copy, dry_run=True)
+    check("pilot ingest dry-run changes nothing", len(_pd.read_excel(hr_copy)) == len(base) and len(dry["added"]) == 1)
+    rep = pilot.ingest_sheet(sheet, hr_copy)
+    after = _pd.read_excel(hr_copy)
+    check("pilot ingest: only the verified individual email is added to the HR file", rep["rows"] == 4 and [a[0] for a in rep["added"]] == ["Zentech Solutions"] and len(after) == len(base) + 1 and "priya.sharma@gmail.com" in set(after["HR Email"]))
+    check("pilot ingest: unverified-email row keeps only its phone -> follow-up list, not the HR file", [p["Company"] for p in rep["phone_only"]] == ["Beta Labs"] and "ravi.k@betalabs.com" not in set(after["HR Email"].astype(str)) and Path(rep["followup_file"]).exists())
+    reasons = dict(rep["rejected"])
+    check("pilot ingest: generic mailbox and duplicate email are rejected with a reason", "generic" in reasons.get("Gamma Corp", "") or "no valid" in reasons.get("Gamma Corp", ""))
+    check("pilot ingest: duplicate email already in the HR file is not added twice", "duplicate" in reasons.get("Delta Inc", "") and len(after) == len(base) + 1)
+    check("pilot: added contact is found by the scraper's HR lookup", m.load_existing_hr_data(str(hr_copy))["by_company"].get(m.normalize_company("Zentech Solutions"), {}).get("HR EMAIL") == "priya.sharma@gmail.com")
+    r = c.post("/discover", json={"query": " "})
+    check("API /discover rejects an empty query", r.status_code == 400)
 except ImportError as e:
     print("[SKIP] FastAPI tests:", e)
 

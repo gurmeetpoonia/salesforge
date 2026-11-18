@@ -219,9 +219,12 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
       parseHrEmail(hrContact);
 
     if (!parsedEmail) {
+      const hasPhone = /\d{8,}/.test(String(item["HR PHONE"] || ""));
       results.skipped.push({
         item,
-        reason,
+        reason: hasPhone
+          ? "Phone-only lead: the CRM needs an email, kept for follow-up"
+          : reason,
       });
       continue;
     }

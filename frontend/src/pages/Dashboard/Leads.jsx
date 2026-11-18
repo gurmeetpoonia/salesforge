@@ -234,6 +234,36 @@ const Leads = () => {
     }
   };
 
+  // Leads with a valid mobile but no usable email: shown, not saved to the CRM
+  // (the CRM needs an email), kept as a separate follow-up list.
+  const isPhoneOnlyFindLead = (lead) => {
+    const phone = String(lead["HR PHONE"] || "").trim();
+    return (
+      lead["TOOL_SELECTED"] !== false &&
+      /\d{8,}/.test(phone) &&
+      !canSelectFindLead(lead)
+    );
+  };
+
+  const downloadPhoneFollowUp = (rows) => {
+    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const head = ["Company", "Job Title", "HR Name", "HR Phone", "Reason", "Job URL"];
+    const lines = rows.map((l) =>
+      [l["COMPANY"], l["JOB TITLE"], l["HR NAME"], l["HR PHONE"], l["SELECTION_REASON"], l["JOB URL"]]
+        .map(esc)
+        .join(",")
+    );
+    const blob = new Blob([[head.map(esc).join(","), ...lines].join("\n")], {
+      type: "text/csv;charset=utf-8",
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "phone-only-followup-leads.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   // Validate contacts before allowing CRM selection
   const canSelectFindLead = (lead) => {
     const hr = String(lead["HR CONTACT"] || "").trim();
@@ -809,6 +839,26 @@ const Leads = () => {
                     </tbody>
                   </table>
                 </div>
+
+                {findResults.filter(isPhoneOnlyFindLead).length > 0 && (
+                  <div className="rounded-xl border border-sky-300 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-200">
+                    <div className="flex items-center justify-between gap-3">
+                      <p>
+                        {findResults.filter(isPhoneOnlyFindLead).length} phone-only
+                        lead(s): valid mobile but no email, so they are not saved
+                        to the CRM. Keep them for follow-up calls.
+                      </p>
+                      <Button
+                        onClick={() =>
+                          downloadPhoneFollowUp(findResults.filter(isPhoneOnlyFindLead))
+                        }
+                        className="bg-sky-600 text-white hover:bg-sky-700"
+                      >
+                        Download follow-up list
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
