@@ -170,6 +170,18 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
       continue;
     }
 
+    // The intelligent tool already screened this lead in the scraper
+    // service; never save one it rejected.
+    if (item["TOOL_SELECTED"] === false) {
+      results.skipped.push({
+        item,
+        reason:
+          item["SELECTION_REASON"] ||
+          "Not selected by the intelligent tool",
+      });
+      continue;
+    }
+
     const hrContact = String(item["HR CONTACT"] || "").trim();
 
     const verification = String(
@@ -232,6 +244,10 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
       fullDescription: item["FULL DESCRIPTION"],
       originalSource: item["SOURCE"],
       discovered: item["DISCOVERED"],
+      selectionReason: item["SELECTION_REASON"],
+      leadClass: item["LEAD_CLASS"],
+      toolScore: item["TOOL_SCORE"],
+      toolEngine: item["TOOL_ENGINE"],
     };
 
     try {

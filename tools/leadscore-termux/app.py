@@ -18,6 +18,8 @@ import csv
 import json
 import time
 import threading
+import tempfile
+import hmac
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import socket
 import sqlite3
@@ -37,7 +39,7 @@ from socketserver import ThreadingMixIn
 # DIRECTORY & PERSISTENT STORAGE PATHS (Isolated Project Structure)
 # ==============================================================================
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(APP_DIR, "data")
+DATA_DIR = os.environ.get("LEADSCORE_DATA_DIR") or os.path.join(APP_DIR, "data")  # override lets other programs import this file without touching the repo folder
 DB_PATH = os.path.join(DATA_DIR, "leads.db")
 LOG_PATH = os.path.join(DATA_DIR, "lead_intelligence.log")
 
@@ -1539,6 +1541,65 @@ def process_leads_dataset(raw_records: List[Dict[str, str]], filename: str, min_
             "tier_counts":tier_counts,"qualified_leads":qualified_leads,"rejected_leads":rejected_leads,
             "duplicates":duplicates,"mapped_columns":header_mapping}
 
+_EVALUATE_LOCK = threading.Lock()
+
+
+def evaluate_leads(records: List[Dict[str, Any]], mode: str = "any", persist: bool = True,
+                   filename: str = "api-ingest") -> Dict[str, Any]:
+    """Run leads through the full intelligent pipeline (validate, dedupe, expiry, score, select).
+
+    `records` use the same headers as an uploaded file (HR Email, Mobile NO:, Company, Job Title,
+    Expiry Date ...). Returns one verdict per input record, in input order:
+    selected, selection_reason, score (0-1), lead_class, class_reason, tier, email/phone status.
+    persist=True also records the run in the dashboard database; persist=False uses a throw-away
+    database so a library user leaves no trace.
+    """
+    global DB_PATH
+    mode = mode if mode in SELECT_MODES else "any"
+    records = [r for r in (records or []) if isinstance(r, dict)]
+    if not records:
+        return {"mode": mode, "total": 0, "selected_count": 0, "results": [], "counts": {m: 0 for m in SELECT_MODES}}
+    with _EVALUATE_LOCK:
+        original_path, temp_path = DB_PATH, None
+        try:
+            if not persist:
+                fd, temp_path = tempfile.mkstemp(prefix="leadscore-", suffix=".db")
+                os.close(fd)
+                DB_PATH = temp_path
+                init_database()
+            result = process_leads_dataset(records, filename, 0.0, False)
+        finally:
+            DB_PATH = original_path
+            if temp_path:
+                try:
+                    os.remove(temp_path)
+                except OSError:
+                    pass
+    items = result["qualified_leads"] + result["rejected_leads"] + result["duplicates"]
+    verdicts: List[Dict[str, Any]] = []
+    for item in sorted(items, key=lambda x: int(x.get("raw_id") or 0)):
+        selected, reason = selection_result(item, mode)
+        verdicts.append({
+            "index": int(item.get("raw_id") or 0) - 1,
+            "selected": bool(selected),
+            "selection_reason": reason,
+            "score": float(item.get("qualification_score") or 0.0),
+            "lead_class": item.get("lead_class") or "",
+            "class_reason": item.get("class_reason") or "",
+            "tier": item.get("tier") or "",
+            "email_status": item.get("email_status") or "",
+            "phone_status": item.get("phone_status") or "",
+            "email": item.get("normalized_email") or item.get("email") or "",
+            "phone": item.get("phone_e164") or item.get("phone") or "",
+            "expiry_date": item.get("expiry_date") or "",
+            "is_duplicate": bool(item.get("is_duplicate")),
+        })
+    return {"mode": mode, "label": SELECT_LABELS[mode], "total": len(records),
+            "selected_count": sum(1 for v in verdicts if v["selected"]),
+            "counts": result["select_counts"], "run_id": result["run_id"] if persist else None,
+            "results": verdicts}
+
+
 # ==============================================================================
 # EMBEDDED LIGHTWEIGHT WEB INTERFACE (HTML / CSS / JS)
 # ==============================================================================
@@ -1547,7 +1608,7 @@ EMBEDDED_HTML_DASHBOARD = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LeadScore Termux v1.6.0</title>
+  <title>LeadScore Termux v1.7.0</title>
   <style>
     :root {
       --bg: #090d16;
@@ -2464,6 +2525,31 @@ class LeadIntelligenceHTTPHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": str(e)}, 500)
             return
 
+        if path == "/api/ingest":
+            # JSON API for other programs (the scraper): {"leads": [...], "mode": "any|email|mobile|both"}
+            required_key = os.environ.get("LEADSCORE_API_KEY", "")
+            if required_key and not hmac.compare_digest(self.headers.get("X-Api-Key", ""), required_key):
+                self.send_json({"error": "Invalid or missing X-Api-Key"}, 401)
+                return
+            if length > 20 * 1024 * 1024:
+                self.send_json({"error": "Request too large"}, 413)
+                return
+            try:
+                payload = json.loads(self.rfile.read(length) or b"{}")
+                leads = payload.get("leads")
+                if not isinstance(leads, list):
+                    self.send_json({"error": "'leads' must be a list of objects"}, 400)
+                    return
+                self.send_json(evaluate_leads(leads, str(payload.get("mode") or "any"),
+                                              persist=bool(payload.get("persist", True)),
+                                              filename=str(payload.get("source") or "api-ingest")))
+            except ValueError:
+                self.send_json({"error": "Body must be valid JSON"}, 400)
+            except Exception as e:
+                logger.error(f"Error in /api/ingest: {e}")
+                self.send_json({"error": str(e)}, 500)
+            return
+
         if path == "/api/research-latest":
             try:
                 with RESEARCH_JOB_LOCK:
@@ -2515,7 +2601,8 @@ class LeadIntelligenceHTTPHandler(BaseHTTPRequestHandler):
 # ==============================================================================
 def run_local_server(port: int = 5000):
     init_database()
-    server_address = ("127.0.0.1", port)
+    bind_host = os.environ.get("LEADSCORE_HOST", "127.0.0.1")  # set 0.0.0.0 (+ LEADSCORE_API_KEY) to let the scraper reach it over a network
+    server_address = (bind_host, port)
     logger.info(f"Starting Termux Local Web Server at http://127.0.0.1:{port}")
     print(f"\n========================================================")
     print(f"  TERMUX LEAD INTELLIGENCE ENGINE ONLINE")

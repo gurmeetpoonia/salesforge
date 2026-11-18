@@ -297,6 +297,44 @@ check('export selected/email has reason + expiry columns and 4 rows', 'Selection
 _h2, _r2, _ = app.build_export(_all, 'expired')
 check('export expired has 1 row', len(_r2) == 1)
 
+# ---------------- v1.7.0: evaluate_leads + /api/ingest (used by the scraper) ----------------
+import json as _json, threading as _th, urllib.request as _rq, urllib.error as _er
+_recs = [
+ {'HR Email': 'a@acme.com', 'Mobile NO:': '9876501234', 'Company': 'Acme', 'Job Title': 'Dev', 'Expiry Date': _future},
+ {'HR Email': '', 'Mobile NO:': '', 'Company': 'Nobody', 'Job Title': 'Dev'},
+ {'HR Email': 'old@gamma.com', 'Mobile NO:': '', 'Company': 'Gamma', 'Job Title': 'QA', 'Expiry Date': _past},
+ {'HR Email': 'a@acme.com', 'Mobile NO:': '', 'Company': 'Acme again', 'Job Title': 'Other'},
+ {'HR Email': '', 'Mobile NO:': '9123456780', 'Company': 'Phone Co', 'Job Title': 'Ops'},
+]
+_before = app.fetch_latest_leads()
+_ev = app.evaluate_leads(_recs, 'any', persist=False)
+_after = app.fetch_latest_leads()
+check('evaluate_leads(persist=False) leaves the dashboard database untouched', len(_before) == len(_after))
+check('evaluate_leads returns one verdict per record, in input order', [v['index'] for v in _ev['results']] == [0, 1, 2, 3, 4] and _ev['total'] == 5)
+_sel = [v['selected'] for v in _ev['results']]
+check('verdicts: valid contact selected; no contact, expired and duplicate are not', _sel == [True, False, False, False, True])
+check('verdicts carry reason, score and class', all(v['selection_reason'] for v in _ev['results']) and _ev['results'][0]['score'] > 0 and _ev['results'][2]['lead_class'] == 'Expired' and _ev['results'][3]['lead_class'] == 'Duplicate')
+check('evaluate_leads mode=mobile selects only the valid mobiles', [v['selected'] for v in app.evaluate_leads(_recs, 'mobile', persist=False)['results']] == [True, False, False, False, True])
+check('evaluate_leads handles empty / bad input', app.evaluate_leads([], 'any')['selected_count'] == 0 and app.evaluate_leads(['x', None], 'bogus', persist=False)['mode'] == 'any')
+check('DB path is restored after evaluate_leads', os.path.basename(app.DB_PATH) == 'test.db')
+_srv = app.ThreadedHTTPServer(('127.0.0.1', 0), app.LeadIntelligenceHTTPHandler)
+_port = _srv.server_address[1]
+_th.Thread(target=_srv.serve_forever, daemon=True).start()
+def _post(body, headers=None):
+    req = _rq.Request(f'http://127.0.0.1:{_port}/api/ingest', data=body if isinstance(body, bytes) else _json.dumps(body).encode(), headers={'Content-Type': 'application/json', **(headers or {})})
+    try:
+        with _rq.urlopen(req) as r:
+            return r.status, _json.loads(r.read())
+    except _er.HTTPError as e:
+        return e.code, _json.loads(e.read())
+_st, _body = _post({'leads': _recs, 'mode': 'any', 'persist': False})
+check('POST /api/ingest returns verdicts as JSON', _st == 200 and _body['selected_count'] == 2 and len(_body['results']) == 5)
+check('POST /api/ingest rejects a bad body', _post(b'not json')[0] == 400 and _post({'leads': 'x'})[0] == 400)
+os.environ['LEADSCORE_API_KEY'] = 'secret'
+check('POST /api/ingest enforces LEADSCORE_API_KEY when set', _post({'leads': _recs})[0] == 401 and _post({'leads': _recs, 'persist': False}, {'X-Api-Key': 'secret'})[0] == 200)
+del os.environ['LEADSCORE_API_KEY']
+_srv.shutdown()
+
 app.EmailValidator.validate = original_validate
 app.research_company_online = original_research
 print(f'\nRESULT: {passed}/{total} passed; {total-passed} failed')

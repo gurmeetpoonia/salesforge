@@ -1,6 +1,11 @@
-# LeadScore Termux v1.6.0 — five selection results + expired-lead removal
+# LeadScore Termux v1.7.0 — automatic scraper connection (+ five selection results, expiry removal)
 
 Standalone Android Termux application for CSV/XLSX import, contact-presence qualification, contact validation, duplicate auditing, multi-query public-web research, fetched-source verification, explainable lead scoring, SQLite persistence, and CSV/JSON/XLSX exports.
+
+## v1.7.0 — automatic connection with the web scraper
+- New `POST /api/ingest` (JSON: `{"leads":[{Company, "Job Title", "HR Email", Mobile, ...}], "selection":"any"}`) returns one verdict per lead: `selected`, `selection_reason`, `score`, `lead_class`.
+- The scraper (`scraper/intelligent_filter.py`) calls it automatically; only leads with a valid email or mobile (not expired) reach the CRM Find Leads list.
+- Optional env: `LEADSCORE_HOST` (default `127.0.0.1`; use `0.0.0.0` only together with an API key), `LEADSCORE_API_KEY` (then send header `X-Api-Key`), `LEADSCORE_DATA_DIR` (where `data/leads.db` lives).
 
 ## v1.6.0 — captain's five results + expiry removal
 

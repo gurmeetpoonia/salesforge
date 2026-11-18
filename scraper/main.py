@@ -6,6 +6,7 @@ import os
 import uuid
 
 from lead_validation import NOT_DISCLOSED, is_blank, score_lead, verification_label
+from intelligent_filter import apply_filter, filter_enabled
 from master_job_army import HR_EXCEL_FILE, match_existing_hr, run_master_job_army
 
 app = FastAPI(title="Master Job Army API")
@@ -32,6 +33,7 @@ class ScrapeRequest(BaseModel):
     headful: Optional[bool] = False
     location: Optional[str] = ""
     max_pages: Optional[int] = 2
+    selection: Optional[str] = "any"  # intelligent tool: any | email | mobile | both
 
 
 def clean(value) -> str:
@@ -82,36 +84,49 @@ def search_hr_file(query: str, search_type: str, limit) -> list:
     return results
 
 
+def _finish(results: list, note: str, req: ScrapeRequest):
+    """Pass the leads through the intelligent tool (valid email/mobile, not expired, not duplicate,
+    scored, with a reason) and keep the best `limit`."""
+    results, filter_note = apply_filter(results, req.selection or "any")
+    limit = int(req.limit or 10)
+    results = results[:limit]
+    notes = [n for n in (note, filter_note) if n]
+    if not results and filter_note:
+        notes.append("Nothing is left after filtering - try another search, or ask for more HR data.")
+    return results, " ".join(notes)
+
+
 def smart_search(req: ScrapeRequest):
-    """Return (results, note). `note` explains an empty result so the UI never just says "0 leads"."""
+    """Return (results, note). `note` explains an empty/filtered result so the UI never just says "0 leads"."""
     stype = req.search_type or "all"
     query = req.query.strip()
     if stype in ("name", "email", "company"):
-        results = search_hr_file(query, stype, req.limit)
+        results = search_hr_file(query, stype, 1000)
         note = "" if results else f"No HR record in our HR data matches this {stype}: '{query}'."
-        return results, note
+        return _finish(results, note, req)
     # "all": an email is looked up in the HR data, everything else is a LinkedIn job search.
     if "@" in query:
-        results = search_hr_file(query, "email", req.limit)
-        return results, ("" if results else f"No HR record with the email '{query}'.")
+        results = search_hr_file(query, "email", 1000)
+        return _finish(results, "" if results else f"No HR record with the email '{query}'.", req)
     linkedin_error = ""
     try:
         results = run_master_job_army(
             search_query=query,
             headful=bool(req.headful),
-            limit=req.limit,
+            # With the filter on, read every candidate job: many have no HR contact and will be removed.
+            limit=None if filter_enabled() else req.limit,
             location=req.location or "",
             max_pages=int(req.max_pages or 2),
         )
     except Exception as e:  # LinkedIn blocked / network error: fall back to the HR data
         results, linkedin_error = [], str(e)
     if results:
-        return results, ""
+        return _finish(results, "", req)
     # LinkedIn gave nothing: the text may be a company or an HR name, so try the HR data.
     for kind in ("company", "name"):
-        hr_results = search_hr_file(query, kind, req.limit)
+        hr_results = search_hr_file(query, kind, 1000)
         if hr_results:
-            return hr_results, f"No LinkedIn jobs found for '{query}'; showing HR records matching the {kind}."
+            return _finish(hr_results, f"No LinkedIn jobs found for '{query}'; showing HR records matching the {kind}.", req)
     reason = f" ({linkedin_error})" if linkedin_error else ""
     return [], (f"No jobs found on LinkedIn for '{query}'{reason} and no HR record matches it. "
                 "LinkedIn may be limiting requests - try again in a few minutes, or search a job title "

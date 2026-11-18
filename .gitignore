@@ -37,3 +37,7 @@ __pycache__/
 *.pyc
 *.log
 
+
+scraper/output/
+tools/leadscore-termux/data/*.db
+tools/leadscore-termux/data/*.log

@@ -78,6 +78,8 @@ check("generic mailbox keeps the 'generic email' label", gen["VERIFICATION"] == 
 fake_idx = {"by_url": {"https://x/jobs/view/a-123456789": {"HR NAME": "", "HR TITLE": "", "HR EMAIL": "", "HR PHONE": "", "HR PROFILE URL": ""}},
             "by_company_job": {}, "by_company": {}, "count": 1}
 nf = m.match_existing_hr({"JOB TITLE": "T", "COMPANY": "Z", "JOB URL": "https://x/jobs/view/a-123456789", "HR NAME": "Not found"}, fake_idx)
+_full = {"COMPANY": "Z", "JOB TITLE": "T", "AREA / LOCATION": "X", "FULL DESCRIPTION": "d" * 250, "HR NAME": "Ann Lee", "HR EMAIL": "ann.lee@zcorp.com", "HR PHONE": "+919876501234"}
+check("company-only HR match is capped at 90, exact matches keep 100", m.score_lead({**_full, "HR MATCH": "company"}) == 90 and m.score_lead({**_full, "HR MATCH": "url"}) == 100 and m.score_lead(_full) == 100)
 check("'Not found' HR name is not scored and gives no match", "HR MATCH" not in nf and nf["HR NAME"] == m.NOT_DISCLOSED and m.score_lead({"COMPANY": "Z", "JOB TITLE": "T", "HR NAME": "Not found"}) == 20)
 # end to end with fake network
 out = m.run_master_job_army("Python Developer in Hyderabad", limit=5, fetch=fake_fetch, hr_index=idx, use_browser_fallback=False, pause=0)
@@ -115,12 +117,13 @@ try:
     jid = c.post("/scrape", json={"query": "Python Developer", "search_type": "all", "limit": 5}).json()["job_id"]
     time.sleep(0.5)
     r = c.get(f"/scrape/{jid}").json()
-    check("API job search ('all') returns scraper leads", r["status"] == "done" and len(r["results"]) == 2)
+    check("API job search ('all') keeps only leads the intelligent tool selects", r["status"] == "done" and len(r["results"]) == 1 and r["results"][0]["TOOL_SELECTED"] is True and "removed by the intelligent tool" in r["note"])
     check("API rejects bad search_type", c.post("/scrape", json={"query": "x", "search_type": "zzz"}).status_code == 400)
     # smart search: never a silent "0 leads"
     class Req:  # minimal stand-in for ScrapeRequest
         def __init__(self, q, t="all"):
             self.query, self.search_type, self.limit, self.location, self.max_pages, self.headful = q, t, 10, "", 2, False
+            self.selection = "any"
     main.run_master_job_army = lambda **kw: []
     res, note = main.smart_search(Req("factset"))
     check("smart search: empty LinkedIn falls back to HR company match + note", len(res) >= 1 and "HR records matching the company" in note)
@@ -135,6 +138,45 @@ try:
     check("smart search: LinkedIn error is reported in the note, no crash", res == [] and "429" in note)
     res, note = main.smart_search(Req("zzz-nothing-zzz", "company"))
     check("smart search: HR search with no match explains why", res == [] and "No HR record" in note)
+    # intelligent-tool connection
+    import intelligent_filter as ifl
+    mixed = [
+        {"COMPANY": "A", "JOB TITLE": "Dev", "HR EMAIL": "a.b@acme.com", "HR PHONE": "+919876501234", "SCORE": 100},
+        {"COMPANY": "B", "JOB TITLE": "Dev", "HR EMAIL": "Not Disclosed", "HR PHONE": "Not Disclosed", "SCORE": 35},
+        {"COMPANY": "C", "JOB TITLE": "Dev", "HR EMAIL": "x@getnada.com", "HR PHONE": "9876543210", "SCORE": 60},
+        {"COMPANY": "D", "JOB TITLE": "Dev", "HR EMAIL": "Not Disclosed", "HR PHONE": "+919123456780", "SCORE": 50},
+    ]
+    kept, fnote = ifl.apply_filter(mixed)
+    check("filter keeps leads with a valid email or mobile, drops the rest", [k["COMPANY"] for k in kept] == ["A", "D"] or [k["COMPANY"] for k in kept] == ["D", "A"])
+    check("every kept lead carries reason, tool score, class and engine", all(k["SELECTION_REASON"].startswith("Selected") and k["TOOL_SCORE"] > 0 and k["LEAD_CLASS"] and k["TOOL_ENGINE"] for k in kept))
+    check("filter note says how many were removed", "2 of 4 leads removed by the intelligent tool" in fnote)
+    check("selection mode 'email' keeps only the email lead", [k["COMPANY"] for k in ifl.apply_filter(mixed, "email")[0]] == ["A"])
+    os.environ["INTELLIGENT_FILTER"] = "off"
+    check("INTELLIGENT_FILTER=off passes every lead through unchanged", ifl.apply_filter(mixed) == (mixed, ""))
+    del os.environ["INTELLIGENT_FILTER"]
+    os.environ["LEADSCORE_DIR"] = "/nonexistent/dir"
+    ifl._local_module = None
+    ann, eng = ifl.evaluate(mixed)
+    check("tool missing -> built-in rules are used, same selection", eng == "built-in" and [a["TOOL_SELECTED"] for a in ann] == [True, False, False, True])
+    del os.environ["LEADSCORE_DIR"]
+    ifl._local_module = None
+    # tool reached over HTTP (a tiny fake tool server)
+    import json as _json, threading, http.server
+    class Fake(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *a): pass
+        def do_POST(self):
+            body = _json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            res = [{"index": i, "selected": bool(r["HR Email"]), "selection_reason": "fake " + r["Company"], "score": 0.9, "lead_class": "Ready"} for i, r in enumerate(body["leads"])]
+            data = _json.dumps({"results": res}).encode()
+            self.send_response(200); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(data)
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Fake)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    os.environ["INTELLIGENT_TOOL_URL"] = f"http://127.0.0.1:{srv.server_address[1]}"
+    ann, eng = ifl.evaluate(mixed)
+    check("tool reached over HTTP when INTELLIGENT_TOOL_URL is set", eng == "tool-http" and ann[0]["SELECTION_REASON"] == "fake A" and ann[0]["TOOL_SELECTED"] and not ann[1]["TOOL_SELECTED"])
+    srv.shutdown(); srv.server_close()
+    check("tool URL down -> falls back to the local tool, no crash", ifl.evaluate(mixed)[1] in ("tool-local", "built-in"))
+    del os.environ["INTELLIGENT_TOOL_URL"]
 except ImportError as e:
     print("[SKIP] FastAPI tests:", e)
 

@@ -769,6 +769,15 @@ const Leads = () => {
 
                             <td className={`py-3 px-4 font-medium ${heading}`}>
                               {l["COMPANY"] || "Unknown"}
+                              {l["SELECTION_REASON"] && (
+                                <div
+                                  className="text-xs font-normal text-slate-500 dark:text-slate-400"
+                                  title={l["SELECTION_REASON"]}
+                                >
+                                  {l["LEAD_CLASS"] ? `${l["LEAD_CLASS"]} · ` : ""}
+                                  {l["SELECTION_REASON"]}
+                                </div>
+                              )}
                             </td>
 
                             <td className={`py-3 px-4 ${body}`}>

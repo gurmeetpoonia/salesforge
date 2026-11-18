@@ -108,4 +108,7 @@ def score_lead(lead: Dict) -> int:
         score += 10
     if validate_phone(lead.get("HR PHONE"))[0] == "Valid":
         score += 20
+    # HR contact found only by company name (not this exact job) is less certain.
+    if lead.get("HR MATCH") == "company":
+        return min(score, 90)
     return min(score, 100)
