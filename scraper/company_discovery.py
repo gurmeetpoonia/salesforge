@@ -14,13 +14,25 @@ Individual HR emails still come from people (Akshita Y's verified Apollo rows in
 """
 import re
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
 from lead_validation import NOT_DISCLOSED, score_lead, validate_email, validate_phone, verification_label
-from master_job_army import http_fetch, match_existing_hr, normalize_company
+from master_job_army import USER_AGENT, match_existing_hr, normalize_company
 
 Fetcher = Callable[[str], str]
+
+
+def quick_fetch(url: str, timeout: int = 6) -> str:
+    """One quick, silent attempt (a wrong domain guess must not cost 6+ seconds of retries)."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read(400_000).decode("utf-8", errors="replace")
+    except Exception:
+        return ""
 
 PAGES = ["", "/contact", "/contact-us", "/careers", "/about"]
 TLDS = [".com", ".in", ".co.in", ".io", ".ai"]
@@ -59,10 +71,10 @@ def domain_candidates(company: str) -> List[str]:
     return [b + t for b in bases for t in TLDS]
 
 
-def find_domain(company: str, fetch: Fetcher = http_fetch) -> Optional[str]:
+def find_domain(company: str, fetch: Fetcher = quick_fetch) -> Optional[str]:
     """First candidate domain whose homepage mentions the company name. None when not sure."""
     key = normalize_company(company)
-    for domain in domain_candidates(company)[:8]:
+    for domain in domain_candidates(company)[:6]:
         html = fetch(f"https://www.{domain}") or fetch(f"https://{domain}")
         if not html:
             continue
@@ -76,7 +88,7 @@ def _same_site(email_domain: str, domain: str) -> bool:
     return email_domain == domain or email_domain.endswith("." + domain)
 
 
-def extract_public_contacts(domain: str, fetch: Fetcher = http_fetch, pause: float = 0.0) -> Dict[str, List[str]]:
+def extract_public_contacts(domain: str, fetch: Fetcher = quick_fetch, pause: float = 0.0) -> Dict[str, List[str]]:
     emails: List[str] = []
     phones: List[str] = []
     for path in PAGES:
@@ -100,7 +112,7 @@ def extract_public_contacts(domain: str, fetch: Fetcher = http_fetch, pause: flo
     return {"emails": emails, "phones": phones}
 
 
-def discover_company(entry: Dict[str, Any], fetch: Fetcher = http_fetch, pause: float = 0.0):
+def discover_company(entry: Dict[str, Any], fetch: Fetcher = quick_fetch, pause: float = 0.0):
     """(lead, reason). lead is None when nothing public was found; reason is then
     'domain_not_found' or 'nothing_public'."""
     domain = find_domain(entry["company"], fetch)
@@ -136,7 +148,7 @@ def discover_company(entry: Dict[str, Any], fetch: Fetcher = http_fetch, pause: 
     return lead, "ok"
 
 
-def discover(leads: List[Dict[str, Any]], max_companies: int = 20, fetch: Fetcher = http_fetch, pause: float = 1.0):
+def discover(leads: List[Dict[str, Any]], max_companies: int = 20, fetch: Fetcher = quick_fetch, pause: float = 1.0):
     """Returns (discovered leads, stats). `leads` are scraped job leads."""
     companies = collect_companies(leads)[:max_companies]
     out, stats = [], {"companies_without_contact": len(companies), "domain_not_found": 0, "nothing_public": 0, "discovered": 0}

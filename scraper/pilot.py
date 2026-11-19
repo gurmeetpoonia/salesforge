@@ -140,6 +140,7 @@ def main(argv=None) -> int:
     w.add_argument("--max", type=int, default=20)
     w.add_argument("--pages", type=int, default=3)
     w.add_argument("--out", default="pilot_worksheet.xlsx")
+    w.add_argument("--no-domain", action="store_true", help="skip the website lookup (faster, domain column stays empty)")
     i = sub.add_parser("ingest")
     i.add_argument("sheet")
     i.add_argument("--hr-file", default=None)
@@ -147,7 +148,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "worksheet":
         jobs = run_master_job_army(search_query=a.query, limit=None, location=a.location, max_pages=a.pages)
-        n = make_worksheet(jobs, a.max, Path(a.out))
+        n = make_worksheet(jobs, a.max, Path(a.out), find_dom=(lambda c: "") if a.no_domain else find_domain)
         print(f"[+] {n} companies written to {a.out}. Fill the HR columns from Apollo, mark green emails 'Yes' in 'Apollo Verified'.")
     else:
         print_report(ingest_sheet(Path(a.sheet), a.hr_file, a.dry_run))
