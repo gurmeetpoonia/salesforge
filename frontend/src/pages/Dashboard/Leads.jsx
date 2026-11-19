@@ -858,6 +858,7 @@ const Leads = () => {
                         </th>
 
                         <th className="py-3 px-4">Company</th>
+                        <th className="py-3 px-4">HR Name</th>
                         <th className="py-3 px-4">Job Title</th>
                         <th className="py-3 px-4">Score</th>
                         <th className="py-3 px-4">Contact Status</th>
@@ -890,11 +891,6 @@ const Leads = () => {
                                 <div className="min-w-0">
                                   <div className={`font-medium ${heading}`}>
                                     {l["COMPANY"] || "Unknown"}
-                                    {l["HR NAME"] && l["HR NAME"] !== "Not Disclosed" ? (
-                                      <span className={`ml-2 text-xs font-normal ${subtext}`}>
-                                        {l["HR NAME"]}{l["HR TITLE"] ? `, ${l["HR TITLE"]}` : ""}
-                                      </span>
-                                    ) : null}
                                   </div>
                                   <div className="mt-1.5 flex flex-wrap gap-2">
                                     {findEmail(l) ? (
@@ -926,6 +922,19 @@ const Leads = () => {
                                   </div>
                                 </div>
                               </div>
+                            </td>
+
+                            <td className="py-3 px-4">
+                              {l["HR NAME"] && !/^not\s*disclosed$/i.test(l["HR NAME"]) ? (
+                                <>
+                                  <div className={`font-medium ${heading}`}>{l["HR NAME"]}</div>
+                                  {l["HR TITLE"] ? (
+                                    <div className={`text-xs ${subtext}`}>{l["HR TITLE"]}</div>
+                                  ) : null}
+                                </>
+                              ) : (
+                                <span className={`text-xs ${subtext}`}>Not available</span>
+                              )}
                             </td>
 
                             <td className={`py-3 px-4 ${body}`}>

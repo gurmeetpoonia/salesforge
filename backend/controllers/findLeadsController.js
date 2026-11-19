@@ -235,9 +235,14 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
     const location = item["AREA / LOCATION"] || null;
     const score = item["SCORE"] || 0;
 
-    const leadName = companyName
-      ? `HR — ${companyName}`
-      : "HR — Unknown Company";
+    // Use the HR person's own name (e.g. "Priyanka Pandita"); fall back to "HR — Company".
+    const hrName = String(item["HR NAME"] || "").trim();
+    const hasHrName = hrName && !/^not\s*disclosed$/i.test(hrName);
+    const leadName = hasHrName
+      ? hrName
+      : companyName
+        ? `HR — ${companyName}`
+        : "HR — Unknown Company";
 
     // Preserve the original verification information.
     const engagement = {
@@ -251,6 +256,7 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
       leadClass: item["LEAD_CLASS"],
       toolScore: item["TOOL_SCORE"],
       toolEngine: item["TOOL_ENGINE"],
+      hrTitle: item["HR TITLE"],
     };
 
     try {
