@@ -41,3 +41,8 @@ __pycache__/
 scraper/output/
 tools/leadscore-termux/data/*.db
 tools/leadscore-termux/data/*.log
+
+*.patch
+pilot_worksheet.xlsx
+pr1_hr.xlsx
+pilot_phone_followup.csv
