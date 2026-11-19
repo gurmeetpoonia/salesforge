@@ -41,6 +41,7 @@ services:
       DIRECT_URL: postgresql://salesforge:salesforge@db:5432/salesforge?schema=public
       SHADOW_DATABASE_URL: postgresql://salesforge:salesforge@db:5432/salesforge?schema=public
       REDIS_URL: redis://redis:6379
+      SCRAPER_API_URL : http://scraper:8000
       JWT_SECRET: ${JWT_SECRET:-change-this-secret-before-production}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -57,8 +58,19 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      scraper:
+        condition: service_started
+
     # migrate deploy applies the migration history (includes the baseline migration) on a fresh DB
     command: ["sh", "-c", "npx prisma migrate deploy && node server.js"]
+
+  scraper:
+    build:
+      context: .
+      dockerfile: scraper/Dockerfile.with-tool
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
 
   frontend:
     build: ./frontend
