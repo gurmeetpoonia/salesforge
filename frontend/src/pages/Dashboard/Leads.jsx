@@ -143,6 +143,14 @@ const Leads = () => {
     filters.search,
   ]);
 
+  // Opening Find Leads shows all available leads automatically (no search needed)
+  useEffect(() => {
+    if (showFindLeads && findStatus === "idle" && !findJobId) {
+      startFind(null, "*");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showFindLeads]);
+
   // Polling for Find Leads
   useEffect(() => {
     let timer;
@@ -184,10 +192,11 @@ const Leads = () => {
     return () => clearInterval(timer);
   }, [showFindLeads, findStatus, findJobId]);
 
-  const startFind = async (e) => {
-    e.preventDefault();
+  // "*" = show every lead the scraper has (HR data), already screened by the intelligent tool
+  const startFind = async (e, queryOverride) => {
+    if (e && e.preventDefault) e.preventDefault();
 
-    if (!findQuery.trim()) return;
+    const q = (queryOverride ?? findQuery).trim() || "*";
 
     try {
       setFindStatus("running");
@@ -196,7 +205,7 @@ const Leads = () => {
       setFindSelected([]);
       findFailCount.current = 0;
 
-      const res = await leadService.find(findQuery);
+      const res = await leadService.find(q);
       setFindJobId(res.jobId);
     } catch (err) {
       setFindStatus("error");
@@ -691,29 +700,27 @@ const Leads = () => {
             {(
               findStatus === "idle" ||
               findStatus === "error" ||
-              findStatus === "running"
+              findStatus === "running" ||
+              findStatus === "done"
             ) && (
               <form
                 onSubmit={startFind}
                 className="flex gap-3 mb-4"
               >
                 <input
-                  placeholder='e.g. "ai intern near vishakhapatnam"'
+                  placeholder='Filter by company, HR name or job (leave empty to show all leads)'
                   value={findQuery}
                   onChange={(e) => setFindQuery(e.target.value)}
                   disabled={findStatus === "running"}
-                  required
                   className={`flex-1 rounded-xl border px-3 py-2 text-sm ${inputBg}`}
                 />
 
                 <Button
                   type="submit"
-                  disabled={
-                    findStatus === "running" || !findQuery.trim()
-                  }
+                  disabled={findStatus === "running"}
                   className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf]"
                 >
-                  {findStatus === "running" ? "Searching..." : "Search"}
+                  {findStatus === "running" ? "Searching..." : findQuery.trim() ? "Search" : "Show all"}
                 </Button>
               </form>
             )}

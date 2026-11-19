@@ -118,6 +118,13 @@ try:
     time.sleep(0.5)
     r = c.get(f"/scrape/{jid}").json()
     check("API job search ('all') keeps only leads the intelligent tool selects", r["status"] == "done" and len(r["results"]) == 1 and r["results"][0]["TOOL_SELECTED"] is True and "removed by the intelligent tool" in r["note"])
+    jid = c.post("/scrape", json={"query": "*", "search_type": "all"}).json()["job_id"]
+    for _ in range(100):
+        r = c.get(f"/scrape/{jid}").json()
+        if r["status"] in ("done", "error"):
+            break
+        time.sleep(0.1)
+    check("API '*' lists every available lead, all screened by the tool, no LinkedIn call", r["status"] == "done" and len(r["results"]) >= 10 and all(x["TOOL_SELECTED"] for x in r["results"]) and len({x["HR EMAIL"] for x in r["results"]}) == len(r["results"]))
     check("API rejects bad search_type", c.post("/scrape", json={"query": "x", "search_type": "zzz"}).status_code == 400)
     # smart search: never a silent "0 leads"
     class Req:  # minimal stand-in for ScrapeRequest

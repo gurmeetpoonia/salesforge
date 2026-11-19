@@ -85,11 +85,11 @@ def search_hr_file(query: str, search_type: str, limit) -> list:
     return results
 
 
-def _finish(results: list, note: str, req: ScrapeRequest):
+def _finish(results: list, note: str, req: ScrapeRequest, limit: int = 0):
     """Pass the leads through the intelligent tool (valid email/mobile, not expired, not duplicate,
     scored, with a reason) and keep the best `limit`."""
     results, filter_note = apply_filter(results, req.selection or "any")
-    limit = int(req.limit or 10)
+    limit = int(limit or req.limit or 10)
     results = results[:limit]
     notes = [n for n in (note, filter_note) if n]
     if not results and filter_note:
@@ -101,6 +101,9 @@ def smart_search(req: ScrapeRequest):
     """Return (results, note). `note` explains an empty/filtered result so the UI never just says "0 leads"."""
     stype = req.search_type or "all"
     query = req.query.strip()
+    if query in ("*", "all"):  # list every lead we have (HR data), screened by the intelligent tool
+        results = search_hr_file("", "company", 1000)
+        return _finish(results, "" if results else "No leads available yet in the HR data.", req, limit=1000)
     if stype in ("name", "email", "company"):
         results = search_hr_file(query, stype, 1000)
         note = "" if results else f"No HR record in our HR data matches this {stype}: '{query}'."
