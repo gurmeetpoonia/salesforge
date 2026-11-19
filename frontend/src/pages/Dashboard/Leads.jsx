@@ -24,6 +24,12 @@ import {
   Filter,
   ListChecks,
   Search,
+  Mail,
+  Phone,
+  CheckCircle2,
+  XCircle,
+  Users,
+  BadgeCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
@@ -342,6 +348,60 @@ const Leads = () => {
     } else {
       setFindSelected(validIndices);
     }
+  };
+
+
+  // ---- Find Leads display helpers (read-only; they do not change what is saved) ----
+  const EMAIL_RE = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+  const findEmail = (l) => {
+    const m = String(l["HR EMAIL"] || l["HR CONTACT"] || "").match(EMAIL_RE);
+    return m ? m[0].toLowerCase() : "";
+  };
+  const findPhone = (l) => {
+    const p = String(l["HR PHONE"] || "").trim();
+    return /\d{8,}/.test(p) ? p : "";
+  };
+  const emailState = (l) => {
+    const st = String(l["TOOL_EMAIL_STATUS"] || "").toLowerCase();
+    if (!findEmail(l)) return null;
+    if (st.includes("mx found") || st.includes("domain verified"))
+      return { text: "Email verified", tone: "good" };
+    if (st.includes("no mx") || st.includes("invalid") || st.includes("disposable"))
+      return { text: "Email not valid", tone: "bad" };
+    return { text: "Email format valid", tone: "warn" };
+  };
+  const phoneState = (l) => {
+    const st = String(l["TOOL_PHONE_STATUS"] || "").toLowerCase();
+    if (!findPhone(l)) return null;
+    if (st.includes("landline")) return { text: "Landline", tone: "warn" };
+    if (st.startsWith("valid")) return { text: "Valid mobile", tone: "good" };
+    return { text: "Mobile not valid", tone: "bad" };
+  };
+  const toneCls = (t) =>
+    t === "good"
+      ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+      : t === "bad"
+        ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+        : "border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300";
+  // "31 of 67 leads removed by the intelligent tool: 31 no valid email or mobile, 2 expired ..."
+  const getFindStats = () => {
+    const m = String(findNote || "").match(/(\d+) of (\d+) leads removed/);
+    const removed = m ? Number(m[1]) : 0;
+    const total = m ? Number(m[2]) : findResults.length;
+    const num = (re) => {
+      const x = String(findNote || "").match(re);
+      return x ? Number(x[1]) : 0;
+    };
+    return {
+      total,
+      valid: findResults.length,
+      ready: findResults.filter(canSelectFindLead).length,
+      phoneOnly: findResults.filter(isPhoneOnlyFindLead).length,
+      removed,
+      noContact: num(/(\d+) no valid/),
+      expired: num(/(\d+) expired/),
+      duplicate: num(/(\d+) duplicate/),
+    };
   };
 
   const toggleFindSelect = (idx) => {
@@ -690,7 +750,7 @@ const Leads = () => {
           <div className={`rounded-2xl p-6 border ${card}`}>
             <div className="flex justify-between items-center mb-4">
               <h3 className={`text-base font-semibold ${heading}`}>
-                Find Leads (Scraper)
+                Find Leads
               </h3>
 
               <button
@@ -740,11 +800,32 @@ const Leads = () => {
 
             {findStatus === "done" && (
               <div className="flex flex-col gap-4">
-                {findNote && (
-                  <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200">
-                    {findNote}
-                  </p>
-                )}
+                {(() => {
+                  const st = getFindStats();
+                  const items = [
+                    { label: "Total leads checked", value: st.total, icon: Users, tone: "text-sky-600 bg-sky-50 dark:bg-sky-950/40 dark:text-sky-300" },
+                    { label: "Valid leads", value: st.valid, icon: CheckCircle2, tone: "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300", hint: st.phoneOnly ? `${st.phoneOnly} phone-only` : "" },
+                    { label: "Ready for CRM", value: st.ready, icon: BadgeCheck, tone: "text-teal-600 bg-teal-50 dark:bg-teal-950/40 dark:text-teal-300", hint: "has a usable email" },
+                    { label: "Not valid", value: st.removed, icon: XCircle, tone: "text-rose-600 bg-rose-50 dark:bg-rose-950/40 dark:text-rose-300",
+                      hint: [st.noContact && `${st.noContact} no contact`, st.expired && `${st.expired} expired`, st.duplicate && `${st.duplicate} duplicate`].filter(Boolean).join(" · ") },
+                  ];
+                  return (
+                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                      {items.map((it) => (
+                        <div key={it.label} className={`rounded-xl border p-4 ${darkMode ? "border-slate-800 bg-slate-900/40" : "border-slate-200 bg-white"}`}>
+                          <div className="flex items-center justify-between">
+                            <p className={`text-xs font-medium ${subtext}`}>{it.label}</p>
+                            <span className={`rounded-lg p-1.5 ${it.tone}`}>
+                              <it.icon className="h-4 w-4" />
+                            </span>
+                          </div>
+                          <p className={`mt-2 text-2xl font-semibold ${heading}`}>{it.value}</p>
+                          {it.hint ? <p className={`mt-0.5 text-xs ${subtext}`}>{it.hint}</p> : null}
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
                 <div className="flex justify-between items-center">
                   <p className={`text-sm ${subtext}`}>
                     Found {findResults.length} {findResults.length === 1 ? "lead" : "leads"}
@@ -786,13 +867,6 @@ const Leads = () => {
                     <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                       {findResults.map((l, i) => {
                         const canSelect = canSelectFindLead(l);
-                        const verification = String(
-                          l["VERIFICATION"] || "Unverified"
-                        );
-
-                        const isVerified =
-                          verification.toLowerCase() === "verified";
-
                         return (
                           <tr
                             key={i}
@@ -808,41 +882,89 @@ const Leads = () => {
                               />
                             </td>
 
-                            <td className={`py-3 px-4 font-medium ${heading}`}>
-                              {l["COMPANY"] || "Unknown"}
-                              {l["SELECTION_REASON"] && (
-                                <div
-                                  className="text-xs font-normal text-slate-500 dark:text-slate-400"
-                                  title={l["SELECTION_REASON"]}
-                                >
-                                  {l["LEAD_CLASS"] ? `${l["LEAD_CLASS"]} · ` : ""}
-                                  {l["SELECTION_REASON"]}
+                            <td className="py-3 px-4">
+                              <div className="flex items-start gap-3">
+                                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-sm font-semibold text-teal-700 dark:bg-teal-950/40 dark:text-teal-300">
+                                  {String(l["COMPANY"] || "?").trim().charAt(0).toUpperCase()}
                                 </div>
-                              )}
+                                <div className="min-w-0">
+                                  <div className={`font-medium ${heading}`}>
+                                    {l["COMPANY"] || "Unknown"}
+                                    {l["HR NAME"] && l["HR NAME"] !== "Not Disclosed" ? (
+                                      <span className={`ml-2 text-xs font-normal ${subtext}`}>
+                                        {l["HR NAME"]}{l["HR TITLE"] ? `, ${l["HR TITLE"]}` : ""}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <div className="mt-1.5 flex flex-wrap gap-2">
+                                    {findEmail(l) ? (
+                                      <span
+                                        title={emailState(l)?.text}
+                                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${toneCls(emailState(l)?.tone)}`}
+                                      >
+                                        <Mail className="h-3 w-3" />
+                                        {findEmail(l)}
+                                      </span>
+                                    ) : (
+                                      <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${darkMode ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-500"}`}>
+                                        <Mail className="h-3 w-3" /> No email
+                                      </span>
+                                    )}
+                                    {findPhone(l) ? (
+                                      <span
+                                        title={phoneState(l)?.text}
+                                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${toneCls(phoneState(l)?.tone)}`}
+                                      >
+                                        <Phone className="h-3 w-3" />
+                                        {findPhone(l)}
+                                      </span>
+                                    ) : (
+                                      <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${darkMode ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-500"}`}>
+                                        <Phone className="h-3 w-3" /> No mobile
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
                             </td>
 
                             <td className={`py-3 px-4 ${body}`}>
                               {l["JOB TITLE"] || "Not available"}
                             </td>
 
-                            <td className={`py-3 px-4 ${body}`}>
-                              {l["SCORE"] ?? "—"}
+                            <td className="py-3 px-4">
+                              <span
+                                title={l["SELECTION_REASON"] || ""}
+                                className={`inline-flex min-w-[2.5rem] justify-center rounded-full px-2.5 py-1 text-xs font-semibold ${
+                                  Number(l["SCORE"]) >= 80
+                                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                    : Number(l["SCORE"]) >= 50
+                                      ? "bg-amber-100 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
+                                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                }`}
+                              >
+                                {l["SCORE"] ?? "—"}
+                              </span>
                             </td>
 
                             <td className="py-3 px-4">
-                              <span
-                                className={`text-xs font-medium ${
-                                  !canSelect
-                                    ? "text-slate-500 dark:text-slate-400"
-                                    : isVerified
-                                      ? "text-emerald-600 dark:text-emerald-400"
-                                      : "text-amber-600 dark:text-amber-400"
-                                }`}
-                              >
-                                {!canSelect
-                                  ? "Review Required"
-                                  : verification}
-                              </span>
+                              {(() => {
+                                const es = emailState(l);
+                                const label = canSelect
+                                  ? es?.tone === "good" ? "Verified" : "Ready"
+                                  : isPhoneOnlyFindLead(l) ? "Phone only" : "Review required";
+                                const tone = canSelect
+                                  ? es?.tone === "good" ? "good" : "warn"
+                                  : isPhoneOnlyFindLead(l) ? "warn" : "bad";
+                                return (
+                                  <span
+                                    title={l["SELECTION_REASON"] || ""}
+                                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${toneCls(tone)}`}
+                                  >
+                                    {label}
+                                  </span>
+                                );
+                              })()}
                             </td>
                           </tr>
                         );
