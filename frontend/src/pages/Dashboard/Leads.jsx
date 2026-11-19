@@ -209,7 +209,11 @@ const Leads = () => {
       setFindJobId(res.jobId);
     } catch (err) {
       setFindStatus("error");
-      toast.error(err.message);
+      toast.error(
+        /internal server error|scraper|502|network/i.test(err.message || "")
+          ? "Cannot reach the scraper service. Start it (uvicorn on port 8000) and press Search again."
+          : err.message
+      );
     }
   };
 
