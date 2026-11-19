@@ -37,10 +37,10 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgresql://salesforge:salesforge@db:5432/salesforge?schema=public
-      DIRECT_URL: postgresql://salesforge:salesforge@db:5432/salesforge?schema=public
-      SHADOW_DATABASE_URL: postgresql://salesforge:salesforge@db:5432/salesforge?schema=public
-      REDIS_URL: redis://redis:6379
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL (Neon pooled URL) in .env}
+      DIRECT_URL: ${DIRECT_URL:?Set DIRECT_URL (Neon direct URL) in .env}
+      SHADOW_DATABASE_URL: ${SHADOW_DATABASE_URL:-postgresql://salesforge:salesforge@db:5432/salesforge_shadow?schema=public}
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL (live Redis) in .env}
       SCRAPER_API_URL : http://scraper:8000
       JWT_SECRET: ${JWT_SECRET:-change-this-secret-before-production}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
