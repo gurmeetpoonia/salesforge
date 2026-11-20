@@ -20,7 +20,7 @@ import pandas as pd
 from company_discovery import collect_companies, find_domain
 from intelligent_filter import apply_filter
 from lead_validation import NOT_DISCLOSED, is_blank, validate_email
-from master_job_army import HR_EXCEL_FILE, run_master_job_army
+from linkedin_hr_scraper import HR_EXCEL_FILE, run_master_job_army
 
 SHEET_COLUMNS = ["Company", "Company Domain", "Location", "Open Positions", "Job Title", "Job URL",
                  "HR Name", "HR Title", "HR Email", "Mobile NO:", "HR Profile URL", "Apollo Verified"]

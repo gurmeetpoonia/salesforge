@@ -126,13 +126,36 @@ const getFindLeadsStatus = asyncHandler(async (req, res) => {
       `find-leads-result:${jobId}`
     );
 
-    const leads = resultStr ? JSON.parse(resultStr) : [];
+    const allLeads = resultStr ? JSON.parse(resultStr) : [];
     const note = (await redisClient.get(`find-leads-note:${jobId}`)) || "";
+
+    // Leads already saved in the CRM are not offered again.
+    const emailOf = (l) => {
+      const m = String(l["HR EMAIL"] || l["HR CONTACT"] || "").match(
+        /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/
+      );
+      return m ? m[0].toLowerCase() : "";
+    };
+    const emails = [...new Set(allLeads.map(emailOf).filter(Boolean))];
+    let known = new Set();
+    if (emails.length) {
+      try {
+        const rows = await prisma.lead.findMany({
+          where: { email: { in: emails } },
+          select: { email: true },
+        });
+        known = new Set(rows.map((r) => r.email.toLowerCase()));
+      } catch (err) {
+        console.error("Could not check existing CRM leads:", err.message);
+      }
+    }
+    const leads = allLeads.filter((l) => !known.has(emailOf(l)));
 
     return response.success(res, {
       status: "done",
       leads,
       note,
+      alreadyInCrm: allLeads.length - leads.length,
     });
   }
 

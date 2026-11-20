@@ -1,11 +1,12 @@
 # Scraper service (FastAPI)
 
-- `master_job_army.py` - LinkedIn discovery (guest API, browser fallback) + HR matching + validation + scoring.
+- `linkedin_hr_scraper.py` - LinkedIn discovery (guest API, browser fallback) + HR matching + validation + scoring. No API key needed.
+- `master_job_army.py` - the original multi-platform Serper search (Naukri, Indeed, ...). Kept unchanged; needs `SERPER_API_KEY`.
 - `lead_validation.py` - email / Indian mobile validation (disposable, generic, dummy numbers) and lead score.
 - `main.py` - `/scrape` API used by Find Leads (`search_type`: all | name | email | company).
 - `leads_with_hr.xlsx` - HR index. Override the path with env `HR_EXCEL_PATH`. Contains personal contact data: keep the repo private.
 - Tests (offline): `python test_scraper.py`
-- CLI: `python master_job_army.py --query "Python Developer" --location Hyderabad --limit 10`
+- CLI: `python linkedin_hr_scraper.py --query "Python Developer" --location Hyderabad --limit 10`
 
 
 ## Automatic intelligent-tool filter
@@ -45,3 +46,44 @@ Nothing here needs a paid key. `LEADSCORE_API_KEY` is only a password you make u
 1. **Simplest (current Dockerfile, root directory `scraper`)**: set nothing. The scraper uses its built-in rules (same selection: valid email or mobile).
 2. **Scraper + tool in one container (recommended)**: on Render use Dockerfile Path `scraper/Dockerfile.with-tool` with an empty Root Directory. The scraper imports the tool directly (`TOOL_ENGINE` = `tool-local`). No URL, no key.
 3. **Separate tool service**: run `python app.py --web` with `LEADSCORE_HOST=0.0.0.0` and a made-up `LEADSCORE_API_KEY`, and give the scraper `INTELLIGENT_TOOL_URL` and the same key.
+
+
+## Search engines (`SCRAPER_ENGINE`)
+
+Both job-search engines are available; pick one with the `SCRAPER_ENGINE` environment variable:
+
+| Value | Behaviour |
+|---|---|
+| `linkedin` (default) | LinkedIn guest API + HR-file matching. No API key. |
+| `serper` | Serper multi-platform search (`master_job_army.py`). Needs `SERPER_API_KEY`. |
+| `both` | LinkedIn first; if it finds nothing and `SERPER_API_KEY` is set, Serper is used. |
+
+Whatever the engine, every lead goes through the intelligent tool (valid email/mobile, not expired, no duplicates,
+score + reason). The HR data file `leads_with_hr.xlsx` is not part of the repository (it holds personal contact data):
+put it next to `main.py` or set `HR_EXCEL_PATH`.
+
+## Automatic discovery (`search_type: "discover"`)
+
+Find Leads shows the HR data instantly and then starts a live discovery with free sources (no paid API needed):
+LinkedIn jobs (plus the Serper multi-platform search when `SERPER_API_KEY` is set) -> HR data match -> public contacts from
+the company website for companies still without an HR contact -> intelligent tool (valid email/mobile, not expired, no
+duplicates, score + reason). New leads are added to the list with a "New" badge. Defaults for an empty search:
+`DEFAULT_DISCOVERY_QUERY` (Software Developer) and `DEFAULT_DISCOVERY_LOCATION` (India).
+Note: LinkedIn and company websites rarely publish individual HR emails; public mailboxes such as hr@ or careers@ are
+generic and are not saved to the CRM. Named HR emails still come from the HR data (Apollo pilot).
+
+## Optional: Apollo API (off by default)
+
+The Apollo work is manual today (free plan, see the pilot above). When an Apollo API key becomes available, nothing in
+the code has to change: set the key and discovery asks Apollo for the HR people of companies that still have no contact
+(`apollo_client.py`: People Search = 0 credits, People Enrichment = 1 credit per revealed email; only emails Apollo marks
+"verified" are kept; phone numbers are never requested).
+
+| Variable | Meaning |
+|---|---|
+| `APOLLO_API_KEY` | the key; without it the Apollo code is skipped |
+| `APOLLO_MAX_ENRICH` | credit guard: most people enriched per discovery run (default 10) |
+| `APOLLO_PER_COMPANY` | most HR people kept per company (default 2) |
+
+Check a key with `python apollo_client.py --domain example.com`. In Docker add the key to the root `.env`
+(`APOLLO_API_KEY=...`); the compose file passes it to the scraper service.

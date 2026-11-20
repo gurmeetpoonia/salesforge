@@ -41,7 +41,7 @@ const worker = new Worker(
       }
 
       if (data.status === "done") {
-        const leads = data.results || [];
+        const leads = data.results || data.leads || [];
         await redisClient.set(
           `find-leads-result:${job.id}`,
           JSON.stringify(leads),

@@ -1,4 +1,4 @@
-"""Contact validation + scoring shared by master_job_army.py and main.py.
+"""Contact validation + scoring shared by linkedin_hr_scraper.py and main.py.
 
 Rules come from Akshita's validator.py (format check, disposable domains, Indian
 mobile rules, dummy numbers) so the scraper, the HR search and the exports all

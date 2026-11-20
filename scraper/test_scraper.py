@@ -6,7 +6,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("SCRAPER_OUTPUT_DIR", tempfile.mkdtemp())
-import master_job_army as m  # noqa: E402
+import linkedin_hr_scraper as m  # noqa: E402
+if not os.path.exists(m.HR_EXCEL_FILE):  # the HR data holds personal contacts and is not in the repository
+    print("[SKIP] leads_with_hr.xlsx not found next to main.py (or HR_EXCEL_PATH): these tests need the HR data file.")
+    sys.exit(0)
 import lead_validation as v  # noqa: E402
 
 passed = total = 0
@@ -136,7 +139,7 @@ try:
     check("smart search: empty LinkedIn falls back to HR company match + note", len(res) >= 1 and "HR records matching the company" in note)
     res, note = main.smart_search(Req("someone-who-does-not-exist-zzz"))
     check("smart search: nothing anywhere -> empty list with an explaining note", res == [] and "No jobs found on LinkedIn" in note)
-    res, note = main.smart_search(Req("aranjan@factset.com"))
+    res, note = main.smart_search(Req(idx["by_company"][m.normalize_company("FactSet")]["HR EMAIL"]))
     check("smart search: an email query looks up the HR data", len(res) == 1 and note == "")
     def boom(**kw):
         raise RuntimeError("HTTP 429")
@@ -247,6 +250,87 @@ try:
     check("pilot: added contact is found by the scraper's HR lookup", m.load_existing_hr_data(str(hr_copy))["by_company"].get(m.normalize_company("Zentech Solutions"), {}).get("HR EMAIL") == "priya.sharma@gmail.com")
     r = c.post("/discover", json={"query": " "})
     check("API /discover rejects an empty query", r.status_code == 400)
+    # both engines: Serper (master_job_army.py) is kept next to the LinkedIn engine
+    import types
+    fake = types.ModuleType("master_job_army")
+    fake.run_master_job_army = lambda **kw: [{"COMPANY": "Zenith Corp", "JOB TITLE": "Python Dev", "SOURCE": "Naukri",
+                                              "JOB URL": "https://naukri.com/j/1", "SCORE": 70, "VERIFICATION": "Unverified",
+                                              "HR CONTACT": "Email: Rina.Shah@zenithcorp.com | Phone: 98221 45678"}]
+    sys.modules["master_job_army"] = fake
+    main.run_master_job_army = lambda **kw: []
+    old_key = os.environ.pop("SERPER_API_KEY", None)
+    main.SCRAPER_ENGINE = "serper"
+    res, note = main.smart_search(Req("python developer"))
+    check("engine=serper without SERPER_API_KEY explains the missing key", res == [] and "SERPER_API_KEY" in note)
+    os.environ["SERPER_API_KEY"] = "test"
+    adapted = main.serper_search(Req("python developer"))
+    check("serper engine: HR CONTACT is split into HR EMAIL / HR PHONE", adapted[0]["HR EMAIL"] == "rina.shah@zenithcorp.com" and adapted[0]["HR PHONE"].endswith("9822145678"))
+    main.SCRAPER_ENGINE = "both"
+    res, note = main.smart_search(Req("python developer"))
+    check("engine=both: LinkedIn empty -> Serper leads go through the intelligent tool", len(res) == 1 and res[0]["COMPANY"] == "Zenith Corp" and res[0]["TOOL_SELECTED"] is True)
+    main.SCRAPER_ENGINE = "linkedin"
+    res, note = main.smart_search(Req("python developer"))
+    check("engine=linkedin (default) never calls Serper", all(x.get("COMPANY") != "Zenith Corp" for x in res))
+    os.environ.pop("SERPER_API_KEY", None)
+    if old_key:
+        os.environ["SERPER_API_KEY"] = old_key
+    del sys.modules["master_job_army"]
+    # automatic discovery (free sources): LinkedIn jobs + company websites, merged and screened by the tool
+    jobs_li = [{"COMPANY": "Alpha Soft", "JOB TITLE": "Dev", "JOB URL": "https://l/1", "HR NAME": "Meera Rao", "HR EMAIL": "meera.rao@alphasoft.com",
+                "HR PHONE": "Not Disclosed", "HR CONTACT": "meera.rao@alphasoft.com", "SOURCE": "LinkedIn"},
+               {"COMPANY": "Beta Labs", "JOB TITLE": "Dev", "JOB URL": "https://l/2", "HR NAME": "Not Disclosed", "HR EMAIL": "Not Disclosed",
+                "HR PHONE": "Not Disclosed", "HR CONTACT": "Not Disclosed", "SOURCE": "LinkedIn"}]
+    site_lead = {"COMPANY": "Beta Labs", "JOB TITLE": "Dev", "JOB URL": "https://l/2", "HR NAME": "Not Disclosed", "HR EMAIL": "hiring.lead@betalabs.com",
+                 "HR PHONE": "+919822145678", "HR CONTACT": "hiring.lead@betalabs.com", "SOURCE": "Company website"}
+    seen_args = {}
+    def fake_li(**kw):
+        seen_args.update(kw)
+        return jobs_li
+    main.run_master_job_army = fake_li
+    main.discover = lambda leads, n: ([site_lead], {"companies_without_contact": 1, "discovered": 1, "domain_not_found": 0, "nothing_public": 0})
+    main.SCRAPER_ENGINE = "linkedin"
+    r_disc = Req("*", "discover")
+    res, note = main.smart_search(r_disc)
+    check("discover: empty query uses the default keywords + location", seen_args.get("search_query") == main.DEFAULT_DISCOVERY_QUERY and seen_args.get("location") == main.DEFAULT_DISCOVERY_LOCATION)
+    check("discover: LinkedIn HR-matched lead and the company-website lead are both returned, all tool-selected", {x["COMPANY"] for x in res} == {"Alpha Soft", "Beta Labs"} and all(x["TOOL_SELECTED"] for x in res))
+    check("discover: note explains jobs read and websites used", "jobs read" in note and "company websites" in note)
+    def li_down(**kw):
+        raise RuntimeError("HTTP 429")
+    main.run_master_job_army = li_down
+    res, note = main.smart_search(Req("python", "discover"))
+    check("discover: LinkedIn down -> company-website leads still returned, problem noted", len(res) == 1 and "429" in note)
+    jid = c.post("/scrape", json={"query": "*", "search_type": "discover"}).status_code
+    check("API accepts search_type 'discover'", jid == 200)
+    # optional Apollo API: off without a key, credit-guarded and verified-only with one
+    import apollo_client as ap
+    os.environ.pop("APOLLO_API_KEY", None)
+    check("apollo: disabled without APOLLO_API_KEY", not ap.apollo_enabled() and ap.find_hr_contacts("X", "x.com") == [])
+    os.environ["APOLLO_API_KEY"] = "test-key"
+    calls = []
+    def fake_post(path, params, headers):
+        calls.append(path)
+        if path.endswith("api_search"):
+            return {"people": [{"id": "p1", "title": "Talent Acquisition Lead", "has_email": True},
+                               {"id": "p2", "title": "HR Manager", "has_email": True},
+                               {"id": "p3", "title": "Recruiter", "has_email": True}]}
+        pid = params["id"]
+        return {"person": {"p1": {"first_name": "Asha", "last_name": "Rao", "title": "Talent Acquisition Lead", "email": "Asha.Rao@alphasoft.com", "email_status": "verified", "linkedin_url": "https://linkedin.com/in/asha"},
+                           "p2": {"first_name": "Dev", "last_name": "K", "email": "dev@alphasoft.com", "email_status": "unverified"},
+                           "p3": {"first_name": "Zed", "last_name": "L", "email": "zed@alphasoft.com", "email_status": "verified"}}[pid]}
+    got = ap.find_hr_contacts("Alpha Soft", "alphasoft.com", [10], post=fake_post)
+    check("apollo: only verified emails are kept, lowercased, lead has the shared keys", [g["HR EMAIL"] for g in got] == ["asha.rao@alphasoft.com", "zed@alphasoft.com"] and got[0]["SOURCE"] == "Apollo (API)" and got[0]["HR PHONE"] == "Not Disclosed")
+    calls.clear()
+    ap.find_hr_contacts("Alpha Soft", "alphasoft.com", [1], post=fake_post)
+    check("apollo: credit guard stops enrichment when the budget is used up", calls.count("/people/match") == 1)
+    main.apollo_enabled = lambda: True
+    main.find_domain = lambda company: "alphasoft.com"
+    main.find_hr_contacts = lambda company, domain, budget=None: [{"COMPANY": company, "HR NAME": "Asha Rao", "HR TITLE": "TA Lead", "HR EMAIL": "asha.rao@alphasoft.com",
+                                                                "HR PHONE": "Not Disclosed", "HR CONTACT": "asha.rao@alphasoft.com", "SOURCE": "Apollo (API)"}]
+    main.run_master_job_army = lambda **kw: [dict(jobs_li[1])]
+    main.discover = lambda leads, n: ([], {"companies_without_contact": 1, "discovered": 0, "domain_not_found": 0, "nothing_public": 1})
+    res, note = main.smart_search(Req("*", "discover"))
+    check("discover + Apollo key: Apollo-verified HR lead reaches the list through the tool", len(res) == 1 and res[0]["HR EMAIL"] == "asha.rao@alphasoft.com" and res[0]["TOOL_SELECTED"] and "Apollo" in note)
+    os.environ.pop("APOLLO_API_KEY", None)
 except ImportError as e:
     print("[SKIP] FastAPI tests:", e)
 

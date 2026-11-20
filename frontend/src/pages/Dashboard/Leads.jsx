@@ -78,6 +78,13 @@ const Leads = () => {
   const [findStatus, setFindStatus] = useState("idle");
   const [findResults, setFindResults] = useState([]);
   const [findNote, setFindNote] = useState("");
+  const [findInCrm, setFindInCrm] = useState(0);
+  // Live discovery (free sources): runs after the instant HR list and adds new leads to it
+  const [discoverJobId, setDiscoverJobId] = useState(null);
+  const [discoverStatus, setDiscoverStatus] = useState("idle"); // idle | running | done | error
+  const [discoverNote, setDiscoverNote] = useState("");
+  const [discoverCount, setDiscoverCount] = useState(0);
+  const autoDiscover = useRef(false);
   const [findSelected, setFindSelected] = useState([]);
   const findFailCount = useRef(0);
 
@@ -174,6 +181,7 @@ const Leads = () => {
             setFindStatus("done");
             setFindResults(res.leads || []);
             setFindNote(res.note || "");
+            setFindInCrm(res.alreadyInCrm || 0);
             clearInterval(timer);
           } else if (res.status === "error") {
             setFindStatus("error");
@@ -208,7 +216,13 @@ const Leads = () => {
       setFindStatus("running");
       setFindResults([]);
       setFindNote("");
+      setFindInCrm(0);
       setFindSelected([]);
+      setDiscoverStatus("idle");
+      setDiscoverJobId(null);
+      setDiscoverNote("");
+      setDiscoverCount(0);
+      autoDiscover.current = q === "*";
       findFailCount.current = 0;
 
       const res = await leadService.find(q);
@@ -222,6 +236,69 @@ const Leads = () => {
       );
     }
   };
+
+  const leadKey = (l) => findEmail(l) || String(l["JOB URL"] || l["COMPANY"] || "");
+
+  // Discover new leads from LinkedIn, other job sites and company websites (free, no Apollo)
+  const startDiscover = async () => {
+    try {
+      setDiscoverStatus("running");
+      setDiscoverNote("");
+      setDiscoverCount(0);
+      const res = await leadService.find(findQuery.trim() || "*", "discover");
+      setDiscoverJobId(res.jobId);
+    } catch (err) {
+      setDiscoverStatus("error");
+      toast.error(err.message || "Could not start discovery");
+    }
+  };
+
+  // After the instant list is shown, start discovery once (only for the "show all" view)
+  useEffect(() => {
+    if (showFindLeads && findStatus === "done" && autoDiscover.current && discoverStatus === "idle") {
+      autoDiscover.current = false;
+      startDiscover();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showFindLeads, findStatus, discoverStatus]);
+
+  useEffect(() => {
+    let timer;
+    if (showFindLeads && discoverStatus === "running" && discoverJobId) {
+      let fails = 0;
+      timer = setInterval(async () => {
+        try {
+          const res = await leadService.getFindStatus(discoverJobId);
+          if (res.status === "done") {
+            clearInterval(timer);
+            setFindResults((prev) => {
+              const seen = new Set(prev.map(leadKey));
+              const fresh = (res.leads || [])
+                .filter((l) => !seen.has(leadKey(l)))
+                .map((l) => ({ ...l, __new: true }));
+              setDiscoverCount(fresh.length);
+              return [...prev, ...fresh];
+            });
+            setDiscoverNote(res.note || "");
+            setDiscoverStatus("done");
+          } else if (res.status === "error") {
+            clearInterval(timer);
+            setDiscoverNote(res.error || "Discovery failed");
+            setDiscoverStatus("error");
+          }
+        } catch (err) {
+          fails += 1;
+          if (fails >= 3) {
+            clearInterval(timer);
+            setDiscoverStatus("error");
+            setDiscoverNote("Lost connection while discovering new leads.");
+          }
+        }
+      }, 5000);
+    }
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showFindLeads, discoverStatus, discoverJobId]);
 
   const confirmFind = async () => {
     if (findSelected.length === 0) return;
@@ -240,11 +317,17 @@ const Leads = () => {
         `Created ${res.created.length} leads. Skipped ${res.skipped.length}.`
       );
 
-      setShowFindLeads(false);
-      setFindQuery("");
-      setFindStatus("idle");
-      setFindJobId(null);
-      setFindResults([]);
+      // Keep Find Leads open, but drop what was just added (or already existed) from the list.
+      const gone = new Set(
+        [
+          ...res.created.map((c) => String(c.email || "").toLowerCase()),
+          ...res.skipped
+            .filter((x) => /already exists/i.test(x.reason || ""))
+            .map((x) => findEmail(x.item || {})),
+        ].filter(Boolean)
+      );
+      setFindResults((prev) => prev.filter((l) => !gone.has(findEmail(l))));
+      setFindInCrm((n) => n + gone.size);
       setFindSelected([]);
 
       load(1);
@@ -786,7 +869,42 @@ const Leads = () => {
                 >
                   {findStatus === "running" ? "Searching..." : findQuery.trim() ? "Search" : "Show all"}
                 </Button>
+
+                <Button
+                  type="button"
+                  onClick={startDiscover}
+                  disabled={findStatus === "running" || discoverStatus === "running"}
+                  className="bg-slate-700 text-white hover:bg-slate-600"
+                >
+                  {discoverStatus === "running" ? "Discovering..." : "Discover new"}
+                </Button>
               </form>
+            )}
+
+            {discoverStatus !== "idle" && findStatus !== "running" && (
+              <p
+                title={discoverNote}
+                className={`mb-3 flex items-center gap-2 text-xs ${subtext}`}
+              >
+                {discoverStatus === "running" && (
+                  <>
+                    <span className="h-3 w-3 animate-spin rounded-full border-2 border-teal-500 border-t-transparent" />
+                    Finding new leads in the background...
+                  </>
+                )}
+                {discoverStatus === "done" && (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                    {discoverCount} new {discoverCount === 1 ? "lead" : "leads"} found.
+                  </>
+                )}
+                {discoverStatus === "error" && (
+                  <>
+                    <XCircle className="h-3.5 w-3.5 text-rose-500" />
+                    Could not find new leads right now.
+                  </>
+                )}
+              </p>
             )}
 
             {findStatus === "running" && (
@@ -804,7 +922,7 @@ const Leads = () => {
                   const st = getFindStats();
                   const items = [
                     { label: "Total leads checked", value: st.total, icon: Users, tone: "text-sky-600 bg-sky-50 dark:bg-sky-950/40 dark:text-sky-300" },
-                    { label: "Valid leads", value: st.valid, icon: CheckCircle2, tone: "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300", hint: st.phoneOnly ? `${st.phoneOnly} phone-only` : "" },
+                    { label: "Valid leads", value: st.valid, icon: CheckCircle2, tone: "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300", hint: [st.phoneOnly && `${st.phoneOnly} phone-only`, findInCrm && `${findInCrm} already in CRM`].filter(Boolean).join(" · ") },
                     { label: "Ready for CRM", value: st.ready, icon: BadgeCheck, tone: "text-teal-600 bg-teal-50 dark:bg-teal-950/40 dark:text-teal-300", hint: "has a usable email" },
                     { label: "Not valid", value: st.removed, icon: XCircle, tone: "text-rose-600 bg-rose-50 dark:bg-rose-950/40 dark:text-rose-300",
                       hint: [st.noContact && `${st.noContact} no contact`, st.expired && `${st.expired} expired`, st.duplicate && `${st.duplicate} duplicate`].filter(Boolean).join(" · ") },
@@ -891,6 +1009,11 @@ const Leads = () => {
                                 <div className="min-w-0">
                                   <div className={`font-medium ${heading}`}>
                                     {l["COMPANY"] || "Unknown"}
+                                    {l.__new ? (
+                                      <span className="ml-2 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">
+                                        New
+                                      </span>
+                                    ) : null}
                                   </div>
                                   <div className="mt-1.5 flex flex-wrap gap-2">
                                     {findEmail(l) ? (

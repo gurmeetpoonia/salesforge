@@ -20,7 +20,7 @@ import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
 from lead_validation import NOT_DISCLOSED, score_lead, validate_email, validate_phone, verification_label
-from master_job_army import USER_AGENT, match_existing_hr, normalize_company
+from linkedin_hr_scraper import USER_AGENT, match_existing_hr, normalize_company
 
 Fetcher = Callable[[str], str]
 
