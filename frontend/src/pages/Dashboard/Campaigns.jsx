@@ -44,6 +44,158 @@ const LEAD_STATUS_OPTIONS = [
   { value: "lost", label: "Lost" },
 ];
 
+const STATUS_STYLE = {
+  running: "bg-teal-500/10 text-teal-600 dark:text-teal-400 border-teal-500/20",
+  completed: "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20",
+  scheduled: "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20",
+  draft: "bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20",
+};
+
+const timeAgo = (value) => {
+  if (!value) return "No emails sent yet";
+  const diff = Math.max(0, Date.now() - new Date(value).getTime());
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return "Last email: just now";
+  if (min < 60) return `Last email: ${min} min ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `Last email: ${hr} h ago`;
+  return `Last email: ${Math.floor(hr / 24)} d ago`;
+};
+
+const Stat = ({ label, value, hint, accent }) => (
+  <div className="rounded-xl border border-slate-200/80 bg-white/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
+    <div className={`mt-1 text-xl font-bold ${accent || "text-slate-900 dark:text-white"}`}>{value}</div>
+    {hint ? <div className="text-[11px] text-slate-500">{hint}</div> : null}
+  </div>
+);
+
+const FunnelBar = ({ label, count, rate, color }) => (
+  <div>
+    <div className="mb-1 flex items-center justify-between text-xs">
+      <span className="text-slate-500 dark:text-slate-400">{label}</span>
+      <span className="font-semibold text-slate-800 dark:text-slate-100">
+        {count} <span className="font-normal text-slate-500">({rate}%)</span>
+      </span>
+    </div>
+    <div className="h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+      <div className={`h-full rounded-full ${color}`} style={{ width: `${Math.min(100, rate)}%` }} />
+    </div>
+  </div>
+);
+
+const CampaignOptimization = ({ optimization, loading, updatedAt, onRefresh }) => {
+  const campaigns = optimization?.campaigns || [];
+  const totals = optimization?.totals || {};
+
+  return (
+    <UptoCard className="mb-6">
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Campaign Optimization</h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            Live performance of every campaign, updated automatically as emails go out to leads.
+          </p>
+        </div>
+        <div className="flex items-center gap-2 text-xs text-slate-500">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-teal-500" />
+            Live{updatedAt ? ` · ${updatedAt.toLocaleTimeString()}` : ""}
+          </span>
+          <button
+            type="button"
+            onClick={onRefresh}
+            className="rounded-lg border border-slate-200 px-2 py-1 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {loading ? (
+        <UptoSpinner />
+      ) : campaigns.length === 0 ? (
+        <p className="py-6 text-center text-sm text-slate-500">
+          No campaigns yet. Create one and its performance will show up here.
+        </p>
+      ) : (
+        <>
+          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+            <Stat label="Campaigns" value={totals.campaigns ?? campaigns.length} hint={`${totals.running ?? 0} running`} />
+            <Stat label="Leads enrolled" value={totals.enrolled ?? 0} />
+            <Stat label="Emails sent" value={totals.sent ?? 0} />
+            <Stat label="Open rate" value={`${totals.openRate ?? 0}%`} accent="text-teal-600 dark:text-teal-400" />
+            <Stat label="Click rate" value={`${totals.clickRate ?? 0}%`} accent="text-blue-600 dark:text-blue-400" />
+            <Stat label="Reply rate" value={`${totals.replyRate ?? 0}%`} accent="text-emerald-600 dark:text-emerald-400" />
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            {campaigns.map((c) => (
+              <div
+                key={c.campaignId}
+                className="rounded-xl border border-slate-200/80 p-4 dark:border-slate-800"
+              >
+                <div className="mb-3 flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="truncate font-semibold text-slate-900 dark:text-white">{c.campaignName}</h3>
+                    <p className="text-xs text-slate-500">{timeAgo(c.lastSentAt)}</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                        STATUS_STYLE[c.status] || STATUS_STYLE.draft
+                      }`}
+                    >
+                      {c.status}
+                    </span>
+                    <UptoBadge>{c.sent} sent</UptoBadge>
+                  </div>
+                </div>
+
+                <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                  <span>
+                    <b className="text-slate-800 dark:text-slate-200">{c.enrolled}</b> leads enrolled
+                  </span>
+                  <span>
+                    <b className="text-slate-800 dark:text-slate-200">{c.delivered}</b> delivered
+                  </span>
+                  <span className={c.bounced > 0 ? "text-rose-500" : ""}>
+                    <b>{c.bounced}</b> bounced ({c.bounceRate}%)
+                  </span>
+                  <span>
+                    <b className="text-slate-800 dark:text-slate-200">{c.replied}</b> replies
+                  </span>
+                </div>
+
+                <div className="space-y-2.5">
+                  <FunnelBar label="Opened" count={c.opened} rate={c.openRate} color="bg-teal-500" />
+                  <FunnelBar label="Clicked" count={c.clicked} rate={c.clickRate} color="bg-blue-500" />
+                  <FunnelBar label="Replied" count={c.replied} rate={c.replyRate} color="bg-emerald-500" />
+                </div>
+
+                {c.recommendations?.length > 0 && (
+                  <div className="mt-3 border-t border-slate-200/70 pt-3 dark:border-slate-800">
+                    <div className="mb-1 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                      Recommendations
+                    </div>
+                    <ul className="space-y-1">
+                      {c.recommendations.map((r, i) => (
+                        <li key={i} className="text-sm text-slate-600 dark:text-slate-300">
+                          • {r}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </UptoCard>
+  );
+};
+
 const Campaigns = () => {
   const s = useUptoStyles();
   const { darkMode } = s;
@@ -59,6 +211,7 @@ const Campaigns = () => {
   const [aiGenerating, setAiGenerating] = useState(false);
   const [optimization, setOptimization] = useState(null);
   const [optimizationLoading, setOptimizationLoading] = useState(false);
+  const [optimizationUpdatedAt, setOptimizationUpdatedAt] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [leadsByCampaign, setLeadsByCampaign] = useState({});
   const [loadingLeads, setLoadingLeads] = useState(false);
@@ -117,16 +270,17 @@ const Campaigns = () => {
       if (!silent) setLoading(false);
     }
   };
-const loadOptimization = async () => {
-  setOptimizationLoading(true);
+const loadOptimization = async (silent = false) => {
+  if (!silent) setOptimizationLoading(true);
 
   try {
     const result = await campaignService.optimization();
     setOptimization(result);
+    setOptimizationUpdatedAt(new Date());
   } catch (e) {
     console.error("Failed to load campaign optimization:", e);
   } finally {
-    setOptimizationLoading(false);
+    if (!silent) setOptimizationLoading(false);
   }
 };
   useEffect(() => {
@@ -136,7 +290,8 @@ const loadOptimization = async () => {
 
     const interval = setInterval(() => {
       load(true);
-    }, 15000);
+      loadOptimization(true);
+    }, 10000);
 
     return () => clearInterval(interval);
   }, []);
@@ -511,86 +666,12 @@ const loadOptimization = async () => {
           </div>
         }
       />
-      {optimizationLoading ? (
-  <UptoCard className="mb-6">
-    <UptoSpinner />
-  </UptoCard>
-) : optimization?.campaigns?.length > 0 ? (
-  <UptoCard className="mb-6">
-    <div className="mb-4">
-      <h2 className="text-lg font-semibold">Campaign Optimization</h2>
-      <p className="text-sm text-muted-foreground">
-        Performance insights and recommendations based on campaign engagement.
-      </p>
-    </div>
-
-    <div className="space-y-4">
-      {optimization.campaigns.map((campaign) => (
-        <div
-          key={campaign.campaignId}
-          className="rounded-lg border p-4"
-        >
-          <div className="flex items-center justify-between mb-3">
-            <h3 className="font-medium">{campaign.campaignName}</h3>
-
-            <UptoBadge>
-              {campaign.sent} sent
-            </UptoBadge>
-          </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-            <div>
-              <div className="text-xs text-muted-foreground">Open Rate</div>
-              <div className="text-lg font-semibold">
-                {campaign.openRate}%
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-muted-foreground">Click Rate</div>
-              <div className="text-lg font-semibold">
-                {campaign.clickRate}%
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-muted-foreground">Reply Rate</div>
-              <div className="text-lg font-semibold">
-                {campaign.replyRate}%
-              </div>
-            </div>
-
-            <div>
-              <div className="text-xs text-muted-foreground">Replies</div>
-              <div className="text-lg font-semibold">
-                {campaign.replied}
-              </div>
-            </div>
-          </div>
-
-          {campaign.recommendations?.length > 0 && (
-            <div>
-              <div className="text-sm font-medium mb-2">
-                Recommendations
-              </div>
-
-              <ul className="space-y-1">
-                {campaign.recommendations.map((recommendation, index) => (
-                  <li
-                    key={index}
-                    className="text-sm text-muted-foreground"
-                  >
-                    • {recommendation}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
-  </UptoCard>
-) : null}
+      <CampaignOptimization
+        optimization={optimization}
+        loading={optimizationLoading}
+        updatedAt={optimizationUpdatedAt}
+        onRefresh={() => loadOptimization(true)}
+      />
 
       {showStudio && (
         <CampaignStudio onClose={() => setShowStudio(false)} onSaved={() => load()} />

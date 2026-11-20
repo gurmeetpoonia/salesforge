@@ -34,6 +34,23 @@ import {
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 
+const LEAD_SOURCES = [
+  { value: "database_search", label: "Find Leads (auto-discovered)" },
+  { value: "website", label: "Website" },
+  { value: "referral", label: "Referral" },
+  { value: "social_media", label: "Social media" },
+  { value: "social_search", label: "Social search" },
+  { value: "email_campaign", label: "Email campaign" },
+  { value: "email_search", label: "Email search" },
+  { value: "domain_search", label: "Domain search" },
+  { value: "cold_call", label: "Cold call" },
+  { value: "trade_show", label: "Trade show" },
+  { value: "partner", label: "Partner" },
+  { value: "import", label: "Import" },
+  { value: "api", label: "API" },
+  { value: "other", label: "Other" },
+];
+
 const Leads = () => {
   const { theme } = useTheme();
   const darkMode = theme === "dark";
@@ -746,19 +763,10 @@ const Leads = () => {
               className={`rounded-xl border px-3 py-2 text-sm ${inputBg}`}
             >
               <option value="">All Sources</option>
-              {[
-                "website",
-                "referral",
-                "social_media",
-                "email_campaign",
-                "cold_call",
-                "trade_show",
-                "partner",
-                "import",
-                "api",
-                "other",
-              ].map((s) => (
-                <option key={s}>{s}</option>
+              {LEAD_SOURCES.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
               ))}
             </select>
 
@@ -1220,20 +1228,11 @@ const Leads = () => {
                 }
                 className={`rounded-xl border px-3 py-2 text-sm ${inputBg}`}
               >
-                {[
-                  "website",
-                  "referral",
-                  "social_media",
-                  "email_campaign",
-                  "cold_call",
-                  "trade_show",
-                  "partner",
-                  "import",
-                  "api",
-                  "other",
-                ].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
+                {LEAD_SOURCES.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
               </select>
 
               <div className="md:col-span-2 flex gap-2">

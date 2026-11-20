@@ -5,6 +5,7 @@ const { redisClient } = require("../config/redis");
 const { prisma } = require("../config/postgres");
 const { recordActivity } = require("../services/leadActivityService");
 const { enrollLeadInActiveCampaigns } = require("../services/campaignAutomationService");
+const { tagNamesFor, tagLead } = require("../services/autoTagService");
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
 const { AppError } = require("../middleware/errorHandler");
@@ -323,6 +324,20 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
       });
 
       results.created.push(lead);
+      try {
+        await tagLead({
+          leadId: lead.id,
+          orgId: req.orgId,
+          userId: req.user.id,
+          names: tagNamesFor({
+            verification: item["VERIFICATION"],
+            leadClass: item["LEAD_CLASS"],
+            source: item["SOURCE"],
+          }),
+        });
+      } catch (tagErr) {
+        console.error("Auto-tagging failed for lead", lead.id, tagErr.message);
+      }
       try {
         await enrollLeadInActiveCampaigns(lead, req.orgId, req.user.id);
       } catch (enrollErr) {
