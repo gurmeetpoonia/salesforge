@@ -69,6 +69,10 @@ services:
       context: .
       dockerfile: scraper/Dockerfile.with-tool
     restart: unless-stopped
+    environment:
+      APOLLO_API_KEY: ${APOLLO_API_KEY:-}
+      SCRAPER_ENGINE: ${SCRAPER_ENGINE:-linkedin}
+      SERPER_API_KEY: ${SERPER_API_KEY:-}
     ports:
       - "8000:8000"
 
