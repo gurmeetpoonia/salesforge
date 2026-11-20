@@ -882,26 +882,29 @@ const Leads = () => {
             )}
 
             {discoverStatus !== "idle" && findStatus !== "running" && (
-              <div className={`mb-4 flex items-center gap-2 rounded-xl border px-4 py-2 text-xs ${darkMode ? "border-slate-800 bg-slate-900/40 text-slate-300" : "border-slate-200 bg-slate-50 text-slate-600"}`}>
+              <p
+                title={discoverNote}
+                className={`mb-3 flex items-center gap-2 text-xs ${subtext}`}
+              >
                 {discoverStatus === "running" && (
                   <>
                     <span className="h-3 w-3 animate-spin rounded-full border-2 border-teal-500 border-t-transparent" />
-                    Discovering new leads from LinkedIn and company websites (free sources). The list below stays usable and new leads are added when ready.
+                    Finding new leads in the background...
                   </>
                 )}
                 {discoverStatus === "done" && (
                   <>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-500" />
-                    {discoverCount} new {discoverCount === 1 ? "lead" : "leads"} discovered. {discoverNote}
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                    {discoverCount} new {discoverCount === 1 ? "lead" : "leads"} found.
                   </>
                 )}
                 {discoverStatus === "error" && (
                   <>
-                    <XCircle className="h-4 w-4 text-rose-500" />
-                    Live discovery could not finish: {discoverNote}
+                    <XCircle className="h-3.5 w-3.5 text-rose-500" />
+                    Could not find new leads right now.
                   </>
                 )}
-              </div>
+              </p>
             )}
 
             {findStatus === "running" && (

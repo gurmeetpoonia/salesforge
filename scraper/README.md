@@ -64,10 +64,26 @@ put it next to `main.py` or set `HR_EXCEL_PATH`.
 
 ## Automatic discovery (`search_type: "discover"`)
 
-Find Leads shows the HR data instantly and then starts a live discovery with free sources only (no Apollo, no paid API):
+Find Leads shows the HR data instantly and then starts a live discovery with free sources (no paid API needed):
 LinkedIn jobs (plus the Serper multi-platform search when `SERPER_API_KEY` is set) -> HR data match -> public contacts from
 the company website for companies still without an HR contact -> intelligent tool (valid email/mobile, not expired, no
 duplicates, score + reason). New leads are added to the list with a "New" badge. Defaults for an empty search:
 `DEFAULT_DISCOVERY_QUERY` (Software Developer) and `DEFAULT_DISCOVERY_LOCATION` (India).
 Note: LinkedIn and company websites rarely publish individual HR emails; public mailboxes such as hr@ or careers@ are
 generic and are not saved to the CRM. Named HR emails still come from the HR data (Apollo pilot).
+
+## Optional: Apollo API (off by default)
+
+The Apollo work is manual today (free plan, see the pilot above). When an Apollo API key becomes available, nothing in
+the code has to change: set the key and discovery asks Apollo for the HR people of companies that still have no contact
+(`apollo_client.py`: People Search = 0 credits, People Enrichment = 1 credit per revealed email; only emails Apollo marks
+"verified" are kept; phone numbers are never requested).
+
+| Variable | Meaning |
+|---|---|
+| `APOLLO_API_KEY` | the key; without it the Apollo code is skipped |
+| `APOLLO_MAX_ENRICH` | credit guard: most people enriched per discovery run (default 10) |
+| `APOLLO_PER_COMPANY` | most HR people kept per company (default 2) |
+
+Check a key with `python apollo_client.py --domain example.com`. In Docker add the key to the root `.env`
+(`APOLLO_API_KEY=...`); the compose file passes it to the scraper service.

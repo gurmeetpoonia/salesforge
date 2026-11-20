@@ -8,7 +8,8 @@ import threading
 import uuid
 
 from lead_validation import NOT_DISCLOSED, is_blank, score_lead, verification_label
-from company_discovery import discover
+from apollo_client import ApolloError, apollo_enabled, find_hr_contacts
+from company_discovery import collect_companies, discover, find_domain
 from intelligent_filter import apply_filter, filter_enabled
 from linkedin_hr_scraper import HR_EXCEL_FILE, match_existing_hr, run_master_job_army
 
@@ -126,7 +127,7 @@ def search_hr_file(query: str, search_type: str, limit) -> list:
 
 
 def discover_search(req):
-    """Automatic discovery with free sources only (no Apollo, no paid API):
+    """Automatic discovery with free sources (Apollo API is optional and only used when APOLLO_API_KEY is set):
     LinkedIn jobs (+ the Serper multi-platform search when SERPER_API_KEY is set) -> HR data match ->
     for companies still without an HR contact, public contacts from the company website -> intelligent tool.
     Returns (leads before filtering, note)."""
@@ -153,14 +154,32 @@ def discover_search(req):
         from_websites, stats = discover(jobs_found, 15)
     except Exception as e:
         problems.append(f"Company websites: {e}")
+    apollo_leads = []
+    if apollo_enabled():  # optional: only when an Apollo API key is configured (otherwise the pilot stays manual)
+        try:
+            budget = [int(os.environ.get("APOLLO_MAX_ENRICH", "10"))]  # credit guard
+            for entry in collect_companies(jobs_found)[:15]:
+                if budget[0] <= 0:
+                    break
+                domain = find_domain(entry["company"])
+                if not domain:
+                    continue
+                for lead in find_hr_contacts(entry["company"], domain, budget):
+                    lead.update({"JOB TITLE": (entry["positions"] or [""])[0], "AREA / LOCATION": (entry["locations"] or [""])[0],
+                                 "JOB URL": (entry["job_urls"] or [""])[0], "VERIFICATION": "Verified (Apollo)"})
+                    lead["SCORE"] = score_lead(lead)
+                    apollo_leads.append(lead)
+        except ApolloError as e:
+            problems.append(f"Apollo: {e}")
     merged, seen = [], set()
-    for lead in with_contact + from_websites:
+    for lead in with_contact + apollo_leads + from_websites:
         key = str(lead.get("HR EMAIL") or "").lower() or str(lead.get("JOB URL") or lead.get("COMPANY"))
         if key and key not in seen:
             seen.add(key)
             merged.append(lead)
     note = (f"Live discovery for '{query}' in {location}: {len(jobs_found)} jobs read, "
-            f"{len(with_contact)} with an HR contact, {stats['discovered']} company websites gave a public contact.")
+            f"{len(with_contact)} with an HR contact, {stats['discovered']} company websites gave a public contact"
+            + (f", {len(apollo_leads)} verified by Apollo." if apollo_enabled() else "."))
     if problems:
         note += " Skipped: " + "; ".join(problems) + "."
     return merged, note

@@ -301,6 +301,36 @@ try:
     check("discover: LinkedIn down -> company-website leads still returned, problem noted", len(res) == 1 and "429" in note)
     jid = c.post("/scrape", json={"query": "*", "search_type": "discover"}).status_code
     check("API accepts search_type 'discover'", jid == 200)
+    # optional Apollo API: off without a key, credit-guarded and verified-only with one
+    import apollo_client as ap
+    os.environ.pop("APOLLO_API_KEY", None)
+    check("apollo: disabled without APOLLO_API_KEY", not ap.apollo_enabled() and ap.find_hr_contacts("X", "x.com") == [])
+    os.environ["APOLLO_API_KEY"] = "test-key"
+    calls = []
+    def fake_post(path, params, headers):
+        calls.append(path)
+        if path.endswith("api_search"):
+            return {"people": [{"id": "p1", "title": "Talent Acquisition Lead", "has_email": True},
+                               {"id": "p2", "title": "HR Manager", "has_email": True},
+                               {"id": "p3", "title": "Recruiter", "has_email": True}]}
+        pid = params["id"]
+        return {"person": {"p1": {"first_name": "Asha", "last_name": "Rao", "title": "Talent Acquisition Lead", "email": "Asha.Rao@alphasoft.com", "email_status": "verified", "linkedin_url": "https://linkedin.com/in/asha"},
+                           "p2": {"first_name": "Dev", "last_name": "K", "email": "dev@alphasoft.com", "email_status": "unverified"},
+                           "p3": {"first_name": "Zed", "last_name": "L", "email": "zed@alphasoft.com", "email_status": "verified"}}[pid]}
+    got = ap.find_hr_contacts("Alpha Soft", "alphasoft.com", [10], post=fake_post)
+    check("apollo: only verified emails are kept, lowercased, lead has the shared keys", [g["HR EMAIL"] for g in got] == ["asha.rao@alphasoft.com", "zed@alphasoft.com"] and got[0]["SOURCE"] == "Apollo (API)" and got[0]["HR PHONE"] == "Not Disclosed")
+    calls.clear()
+    ap.find_hr_contacts("Alpha Soft", "alphasoft.com", [1], post=fake_post)
+    check("apollo: credit guard stops enrichment when the budget is used up", calls.count("/people/match") == 1)
+    main.apollo_enabled = lambda: True
+    main.find_domain = lambda company: "alphasoft.com"
+    main.find_hr_contacts = lambda company, domain, budget=None: [{"COMPANY": company, "HR NAME": "Asha Rao", "HR TITLE": "TA Lead", "HR EMAIL": "asha.rao@alphasoft.com",
+                                                                "HR PHONE": "Not Disclosed", "HR CONTACT": "asha.rao@alphasoft.com", "SOURCE": "Apollo (API)"}]
+    main.run_master_job_army = lambda **kw: [dict(jobs_li[1])]
+    main.discover = lambda leads, n: ([], {"companies_without_contact": 1, "discovered": 0, "domain_not_found": 0, "nothing_public": 1})
+    res, note = main.smart_search(Req("*", "discover"))
+    check("discover + Apollo key: Apollo-verified HR lead reaches the list through the tool", len(res) == 1 and res[0]["HR EMAIL"] == "asha.rao@alphasoft.com" and res[0]["TOOL_SELECTED"] and "Apollo" in note)
+    os.environ.pop("APOLLO_API_KEY", None)
 except ImportError as e:
     print("[SKIP] FastAPI tests:", e)
 
