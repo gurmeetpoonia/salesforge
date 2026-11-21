@@ -40,7 +40,39 @@ const GENERIC_EMAIL_NAMES = new Set([
   "inquiry",
   "apply",
   "team",
+  "sales",
+  "marketing",
+  "billing",
+  "accounts",
+  "account",
+  "finance",
+  "legal",
+  "press",
+  "media",
+  "privacy",
+  "abuse",
+  "noreply",
+  "no-reply",
+  "webmaster",
+  "postmaster",
+  "feedback",
+  "help",
+  "service",
+  "services",
+  "customercare",
+  "customer-care",
+  "enquiries",
+  "partners",
+  "partnership",
+  "business",
+  "general",
+  "reception",
 ]);
+
+// ACCEPT_HR_MAILBOX=1: hr@, careers@, recruitment@ ... count as valid emails (same rule as the scraper).
+// info@, support@, sales@ and the other shared mailboxes above are still rejected.
+const ACCEPT_HR_MAILBOX = ["1", "true", "yes", "on"].includes(String(process.env.ACCEPT_HR_MAILBOX || "").toLowerCase());
+const HR_ROLE_RE = /^(hr|careers?|jobs?|recruit[a-z]*|talent[a-z]*|hiring|people|humanresources)([._-][a-z0-9._-]+)?$/;
 
 // Extract and validate an individual email from HR CONTACT.
 const parseHrEmail = (hrContact) => {
@@ -61,7 +93,7 @@ const parseHrEmail = (hrContact) => {
   // Check generic mailbox names, including plus-address variants.
   const localPart = email.split("@")[0].split("+")[0];
 
-  if (GENERIC_EMAIL_NAMES.has(localPart)) {
+  if (GENERIC_EMAIL_NAMES.has(localPart) && !(ACCEPT_HR_MAILBOX && HR_ROLE_RE.test(localPart))) {
     return {
       email: null,
       reason: "Generic mailbox email is not accepted",

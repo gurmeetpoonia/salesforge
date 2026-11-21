@@ -4,6 +4,7 @@ Rules come from Akshita's validator.py (format check, disposable domains, Indian
 mobile rules, dummy numbers) so the scraper, the HR search and the exports all
 agree on what a *usable* contact is.
 """
+import os
 import re
 from typing import Dict, Tuple
 
@@ -18,7 +19,14 @@ GENERIC_EMAIL_NAMES = {
     "careers", "career", "jobs", "job", "hr", "info", "contact", "hello", "support",
     "admin", "recruitment", "recruiter", "talent", "hiring", "office", "mail",
     "enquiry", "inquiry", "apply", "team",
+    # more shared mailboxes: never a person, so never an individual lead
+    "sales", "marketing", "billing", "accounts", "account", "finance", "legal", "press", "media", "privacy",
+    "abuse", "noreply", "no-reply", "webmaster", "postmaster", "feedback", "help", "service", "services",
+    "customercare", "customer-care", "enquiries", "partners", "partnership", "business", "general", "reception",
 }
+# HR-team mailboxes (hr@, careers@, recruitment@ ...). With ACCEPT_HR_MAILBOX=1 they count as valid emails
+# (they are the address a company itself publishes for hiring). info@, support@, admin@, sales@ ... never do.
+HR_ROLE_RE = re.compile(r"^(hr|careers?|jobs?|recruit[a-z]*|talent[a-z]*|hiring|people|humanresources)([._-][a-z0-9._-]+)?$")
 DUMMY_NUMBERS = {
     "0000000000", "1111111111", "2222222222", "3333333333", "4444444444",
     "5555555555", "6666666666", "7777777777", "8888888888", "9999999999",
@@ -51,9 +59,24 @@ def validate_email(value) -> str:
         return "Invalid"
     if domain.lower() in DISPOSABLE_DOMAINS:
         return "Invalid (Disposable)"
-    if local.split("+")[0].lower() in GENERIC_EMAIL_NAMES:
-        return "Generic"
+    base = local.split("+")[0].lower()
+    if base in GENERIC_EMAIL_NAMES:
+        return "Valid" if (accept_hr_mailbox() and HR_ROLE_RE.match(base)) else "Generic"
     return "Valid"
+
+
+def accept_hr_mailbox() -> bool:
+    return os.environ.get("ACCEPT_HR_MAILBOX", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def email_kind(value) -> str:
+    """personal | hr_mailbox | generic | '' (for a missing / invalid email)."""
+    if validate_email(value) in ("Missing", "Invalid", "Invalid (Disposable)"):
+        return ""
+    base = str(value).strip().rsplit("@", 1)[0].split("+")[0].lower()
+    if HR_ROLE_RE.match(base):
+        return "hr_mailbox"
+    return "generic" if base in GENERIC_EMAIL_NAMES else "personal"
 
 
 def validate_phone(value) -> Tuple[str, str]:
@@ -80,6 +103,8 @@ def validate_phone(value) -> Tuple[str, str]:
 
 def verification_label(email: str, email_status: str, matched_hr: bool) -> str:
     """Text the CRM controller understands (it skips 'generic email' and 'Not Disclosed')."""
+    if email_status == "Valid" and email_kind(email) == "hr_mailbox":
+        return "Unverified (HR mailbox)"
     if email_status == "Valid":
         return "Unverified (HR data matched)" if matched_hr else "Unverified"
     if email_status == "Generic":

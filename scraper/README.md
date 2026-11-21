@@ -87,3 +87,16 @@ the code has to change: set the key and discovery asks Apollo for the HR people 
 
 Check a key with `python apollo_client.py --domain example.com`. In Docker add the key to the root `.env`
 (`APOLLO_API_KEY=...`); the compose file passes it to the scraper service.
+
+
+## Upload ingestion (Leads page: Upload Excel / Run Scraper)
+- `POST /ingest` `{filename, content_base64}` -> `{job_id}`; `GET /ingest/{job_id}` -> `status` (queued | processing | done | error), `processed`, `total`, `summary`, `rows`, `warnings`, `error`, `error_code`.
+- `ingest_upload.py` reads .xlsx / .xls / .csv, maps columns (Email / HR Email, Name / HR Name, Phone / Mobile NO:, Company, Job Title ...), and classifies each row: `qualified`, `phone_only`, `rejected` (with reasons) or `duplicate`. It uses `lead_validation.py` and the intelligent tool (score, expiry, email check), the same as `pilot.py ingest`. If the file has an "Apollo Verified" column, only rows marked Yes qualify.
+- Limits: 5 MB, 5000 rows, `INGEST_TIME_BUDGET` seconds (default 300). Jobs are kept in memory for one hour.
+- `.xls` needs `xlrd` (in requirements.txt).
+
+## Website crawler (Discover new)
+`company_discovery.py` + `page_contacts.py` are the crawler. For each company without an HR contact it finds the website, reads the home page and follows the links to contact / careers / team / about pages (up to `DISCOVERY_MAX_PAGES`, default 8). It reads only what the company publishes on its own domain: mailto links, Cloudflare-protected addresses, `name [at] company [dot] com`, JSON-LD contact data, and the name / job title printed next to an email. Nothing is guessed.
+- Companies are crawled in parallel: `DISCOVERY_WORKERS` (8), `DISCOVERY_MAX_COMPANIES` (40), `DISCOVERY_TIME_BUDGET` seconds (60); partial results are kept when the budget ends.
+- A named person with a personal email ranks first, then other personal emails, then HR mailboxes, then shared mailboxes.
+- `ACCEPT_HR_MAILBOX=1` (set in docker-compose) makes hr@ / careers@ / jobs@ / recruitment@ / talent@ count as valid emails, labelled "HR mailbox". info@, support@, sales@, admin@ and other shared mailboxes are never accepted. `0` (the code default) keeps the strict rule: only individual emails.

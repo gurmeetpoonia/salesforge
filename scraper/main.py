@@ -2,15 +2,19 @@ from fastapi import FastAPI, BackgroundTasks, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Dict, Any, Optional
+import base64
+import binascii
 import os
 import re
 import threading
+import time
 import uuid
 
 from lead_validation import NOT_DISCLOSED, is_blank, score_lead, verification_label
 from apollo_client import ApolloError, apollo_enabled, find_hr_contacts
 from osm_discovery import as_job_rows, osm_companies
 from company_discovery import collect_companies, discover, find_domain
+from ingest_upload import MAX_BYTES, UploadError, run_ingest
 from intelligent_filter import apply_filter, filter_enabled
 from linkedin_hr_scraper import HR_EXCEL_FILE, match_existing_hr, run_master_job_army
 
@@ -36,6 +40,7 @@ jobs: Dict[str, Dict[str, Any]] = {}
 #   both               - LinkedIn first; if it finds nothing and SERPER_API_KEY is set, use Serper.
 SCRAPER_ENGINE = os.environ.get("SCRAPER_ENGINE", "linkedin").strip().lower()
 SEARCH_TIME_BUDGET = float(os.environ.get("SEARCH_TIME_BUDGET", "40"))  # seconds per live LinkedIn search
+DISCOVERY_TIME_BUDGET = float(os.environ.get("DISCOVERY_TIME_BUDGET", "60"))  # seconds spent crawling company websites
 DEFAULT_DISCOVERY_QUERY = os.environ.get("DEFAULT_DISCOVERY_QUERY", "Software Developer")
 DEFAULT_DISCOVERY_LOCATION = os.environ.get("DEFAULT_DISCOVERY_LOCATION", "India")
 scrape_lock = threading.Lock()  # the Serper engine drives Chromium: one run at a time (memory)
@@ -118,7 +123,7 @@ def search_hr_file(query: str, search_type: str, limit) -> list:
             "FULL DESCRIPTION": NOT_DISCLOSED,
         }
         lead = match_existing_hr(lead, None)  # validate only; the row already is HR data
-        lead["VERIFICATION"] = verification_label(lead["EMAIL STATUS"], lead["EMAIL STATUS"], True)
+        lead["VERIFICATION"] = verification_label(lead["HR EMAIL"], lead["EMAIL STATUS"], True)
         lead["SCORE"] = score_lead(lead)
         results.append(lead)
         if len(results) >= max_rows:
@@ -160,7 +165,7 @@ def discover_search(req):
                     or str(j.get("HR PHONE") or NOT_DISCLOSED) != NOT_DISCLOSED]
     from_websites, stats = [], {"companies_without_contact": 0, "discovered": 0, "domain_not_found": 0, "nothing_public": 0}
     try:
-        from_websites, stats = discover(jobs_found, 15)
+        from_websites, stats = discover(jobs_found, time_budget=DISCOVERY_TIME_BUDGET)
     except Exception as e:
         problems.append(f"Company websites: {e}")
     apollo_leads = []
@@ -336,6 +341,66 @@ def start_scrape(req: ScrapeRequest, background_tasks: BackgroundTasks):
 @app.get("/scrape/{job_id}")
 def get_scrape(job_id: str):
     job = jobs.get(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
+# ---------------------------------------------------------------- upload ingestion (Leads page)
+ingest_jobs: Dict[str, Dict[str, Any]] = {}
+INGEST_TIME_BUDGET = float(os.environ.get("INGEST_TIME_BUDGET", "300"))  # seconds per uploaded file
+
+
+class IngestRequest(BaseModel):
+    filename: str
+    content_base64: str
+    selection: Optional[str] = "any"
+
+
+def run_ingest_job(job_id: str, filename: str, data: bytes, selection: str):
+    job = ingest_jobs[job_id]
+    job["status"] = "processing"
+    started = time.time()
+
+    def progress(p):
+        if time.time() - started > INGEST_TIME_BUDGET:
+            raise TimeoutError(f"Processing took longer than {int(INGEST_TIME_BUDGET)} seconds")
+        job["processed"], job["total"] = p["processed"], p["total"]
+
+    try:
+        report = run_ingest(filename, data, progress=progress, mode=selection or "any")
+        job.update(report)
+        job["processed"] = job["total"] = report["summary"]["total"]
+        job["status"] = "done"
+    except UploadError as e:
+        job.update(status="error", error=e.message, error_code=e.code)
+    except TimeoutError as e:
+        job.update(status="error", error=str(e), error_code="timeout")
+    except Exception as e:  # never leave a job hanging in "processing"
+        job.update(status="error", error=f"Unexpected error: {str(e)[:200]}", error_code="internal")
+
+
+@app.post("/ingest")
+def start_ingest(req: IngestRequest, background_tasks: BackgroundTasks):
+    try:
+        data = base64.b64decode(req.content_base64, validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="content_base64 is not valid base64")
+    if len(data) > MAX_BYTES:
+        raise HTTPException(status_code=413, detail="File is too large")
+    job_id = str(uuid.uuid4())
+    ingest_jobs[job_id] = {"status": "queued", "filename": req.filename, "processed": 0, "total": 0,
+                           "summary": None, "rows": [], "warnings": [], "error": None, "error_code": None,
+                           "created": time.time()}
+    for old in [k for k, v in ingest_jobs.items() if time.time() - v["created"] > 3600]:
+        ingest_jobs.pop(old, None)  # keep memory bounded
+    background_tasks.add_task(run_ingest_job, job_id, req.filename, data, req.selection or "any")
+    return {"job_id": job_id, "status": "queued"}
+
+
+@app.get("/ingest/{job_id}")
+def get_ingest(job_id: str):
+    job = ingest_jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
     return job

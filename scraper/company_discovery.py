@@ -12,14 +12,18 @@ Rules:
   * At most 5 pages per company, with a pause between requests.
 Individual HR emails still come from people (Akshita Y's verified Apollo rows in leads_with_hr.xlsx).
 """
+import os
 import re
 import time
+import concurrent.futures as cf
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
-from lead_validation import NOT_DISCLOSED, score_lead, validate_email, validate_phone, verification_label
+from lead_validation import (NOT_DISCLOSED, accept_hr_mailbox, email_kind, score_lead, validate_email,
+                             validate_phone, verification_label)
+from page_contacts import extract_contacts, internal_links
 from linkedin_hr_scraper import USER_AGENT, match_existing_hr, normalize_company
 
 Fetcher = Callable[[str], str]
@@ -88,28 +92,58 @@ def _same_site(email_domain: str, domain: str) -> bool:
     return email_domain == domain or email_domain.endswith("." + domain)
 
 
-def extract_public_contacts(domain: str, fetch: Fetcher = quick_fetch, pause: float = 0.0) -> Dict[str, List[str]]:
-    emails: List[str] = []
+MAX_PAGES = int(os.environ.get("DISCOVERY_MAX_PAGES", "8"))
+
+
+def _rank(contact: Dict[str, str]) -> int:
+    """Best first: a named person, any personal address, an HR mailbox (when accepted), then the rest."""
+    kind = email_kind(contact["email"])
+    if kind == "personal":
+        return 0 if contact.get("name") else 1
+    if kind == "hr_mailbox":
+        return 2
+    return 3
+
+
+def extract_public_contacts(domain: str, fetch: Fetcher = quick_fetch, pause: float = 0.0,
+                            max_pages: int = None) -> Dict[str, Any]:
+    """Crawl one company site: home page, the contact / careers / team / about pages it links to, plus
+    the usual paths. Returns {"emails": [...best first], "phones": [...], "people": [{email,name,title}]}."""
+    max_pages = max_pages or MAX_PAGES
+    by_email: Dict[str, Dict[str, str]] = {}
     phones: List[str] = []
-    for path in PAGES:
-        html = fetch(f"https://www.{domain}{path}") or fetch(f"https://{domain}{path}")
+    queue: List[str] = [f"https://www.{domain}{p}" for p in PAGES[:1]]
+    seen: set = set()
+    first = True
+    while queue and len(seen) < max_pages:
+        url = queue.pop(0)
+        if url in seen:
+            continue
+        seen.add(url)
+        html = fetch(url)
+        if not html and first:  # the bare domain may not use www
+            html = fetch(url.replace("https://www.", "https://", 1))
         if pause:
             time.sleep(pause)
+        if first:
+            first = False
+            base = url if html else f"https://{domain}/"
+            extra = internal_links(html, base, limit=max_pages) if html else []
+            defaults = [f"https://www.{domain}{p}" for p in PAGES[1:]]
+            queue = extra + [d for d in defaults if d not in extra]
         if not html:
             continue
-        text = urllib.parse.unquote(html).replace("[at]", "@").replace("(at)", "@")
-        for m in EMAIL_RE.findall(text):
-            m = m.lower().strip(".")
-            if m.endswith(BAD_EMAIL_TAIL) or not _same_site(m.split("@")[1], domain):
-                continue
-            if m not in emails:
-                emails.append(m)
+        for c in extract_contacts(html, domain):
+            cur = by_email.setdefault(c["email"], c)
+            cur["name"] = cur.get("name") or c.get("name", "")
+            cur["title"] = cur.get("title") or c.get("title", "")
+        text = urllib.parse.unquote(html)
         for m in PHONE_RE.findall(re.sub(r"<[^>]+>", " ", text)):
             status, e164 = validate_phone(m)
             if status == "Valid" and e164 not in phones:
                 phones.append(e164)
-    emails.sort(key=lambda e: 0 if any(w in e.split("@")[0] for w in HR_WORDS) else 1)
-    return {"emails": emails, "phones": phones}
+    people = sorted(by_email.values(), key=_rank)
+    return {"emails": [p["email"] for p in people], "phones": phones, "people": people}
 
 
 def discover_company(entry: Dict[str, Any], fetch: Fetcher = quick_fetch, pause: float = 0.0):
@@ -120,6 +154,7 @@ def discover_company(entry: Dict[str, Any], fetch: Fetcher = quick_fetch, pause:
         return None, "domain_not_found"
     found = extract_public_contacts(domain, fetch, pause)
     email = next((e for e in found["emails"] if validate_email(e) in ("Valid", "Generic")), "")
+    person = next((p for p in found.get("people", []) if p["email"] == email), {})
     phone = found["phones"][0] if found["phones"] else ""
     if not email and not phone:
         return None, "nothing_public"
@@ -128,8 +163,8 @@ def discover_company(entry: Dict[str, Any], fetch: Fetcher = quick_fetch, pause:
         "JOB TITLE": entry["positions"][0] if entry["positions"] else NOT_DISCLOSED,
         "AREA / LOCATION": entry["locations"][0] if entry["locations"] else NOT_DISCLOSED,
         "SALARY": NOT_DISCLOSED,
-        "HR NAME": NOT_DISCLOSED,
-        "HR TITLE": "",
+        "HR NAME": person.get("name") or NOT_DISCLOSED,
+        "HR TITLE": person.get("title") or "",
         "HR EMAIL": email or NOT_DISCLOSED,
         "HR PHONE": phone or NOT_DISCLOSED,
         "HR PROFILE URL": "",
@@ -141,22 +176,36 @@ def discover_company(entry: Dict[str, Any], fetch: Fetcher = quick_fetch, pause:
         "OPEN POSITIONS": len(entry["positions"]),
     }
     lead = match_existing_hr(lead, None)
-    lead["VERIFICATION"] = verification_label(lead["EMAIL STATUS"], lead["EMAIL STATUS"], False)
+    lead["VERIFICATION"] = verification_label(lead["HR EMAIL"], lead["EMAIL STATUS"], False)
     if lead["VERIFICATION"].startswith("Unverified"):
         lead["VERIFICATION"] = lead["VERIFICATION"].replace("Unverified", "Unverified (public website)", 1)
-    lead["SCORE"] = min(score_lead(lead), 70)  # a public mailbox/phone is weaker than a named HR contact
+    named = bool(person.get("name")) and email_kind(email) == "personal"
+    lead["SCORE"] = min(score_lead(lead), 85 if named else 70)  # a public mailbox is weaker than a named person
     return lead, "ok"
 
 
-def discover(leads: List[Dict[str, Any]], max_companies: int = 20, fetch: Fetcher = quick_fetch, pause: float = 1.0):
-    """Returns (discovered leads, stats). `leads` are scraped job leads."""
+def discover(leads: List[Dict[str, Any]], max_companies: int = None, fetch: Fetcher = quick_fetch,
+             pause: float = None, workers: int = None, time_budget: float = None):
+    """Returns (discovered leads, stats). `leads` are scraped job leads. Companies are crawled in parallel
+    (DISCOVERY_WORKERS, default 8) and the run stops at `time_budget` seconds, keeping what it has."""
+    max_companies = max_companies or int(os.environ.get("DISCOVERY_MAX_COMPANIES", "40"))
+    pause = float(os.environ.get("DISCOVERY_PAUSE", "0.3")) if pause is None else pause
+    workers = workers or int(os.environ.get("DISCOVERY_WORKERS", "8"))
     companies = collect_companies(leads)[:max_companies]
-    out, stats = [], {"companies_without_contact": len(companies), "domain_not_found": 0, "nothing_public": 0, "discovered": 0}
-    for entry in companies:
-        lead, reason = discover_company(entry, fetch, pause)
-        if lead is None:
-            stats[reason] += 1
-            continue
-        out.append(lead)
-        stats["discovered"] += 1
+    out, stats = [], {"companies_without_contact": len(companies), "domain_not_found": 0, "nothing_public": 0,
+                      "discovered": 0, "not_reached": 0}
+    deadline = time.time() + time_budget if time_budget else None
+
+    def work(entry):
+        if deadline and time.time() > deadline:
+            return None, "not_reached"
+        return discover_company(entry, fetch, pause)
+
+    with cf.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        for lead, reason in pool.map(work, companies):
+            if lead is None:
+                stats[reason] = stats.get(reason, 0) + 1
+                continue
+            out.append(lead)
+            stats["discovered"] += 1
     return out, stats

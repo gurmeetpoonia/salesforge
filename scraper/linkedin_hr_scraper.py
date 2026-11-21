@@ -32,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from bs4 import BeautifulSoup
 
-from lead_validation import (NOT_DISCLOSED, is_blank, score_lead, validate_email,
+from lead_validation import (NOT_DISCLOSED, email_kind, is_blank, score_lead, validate_email,
                              validate_phone, verification_label)
 
 # ----------------------------------------------------------------------
@@ -166,7 +166,8 @@ def match_existing_hr(lead: Dict[str, Any], hr_index: Dict[str, Any]) -> Dict[st
         lead["HR PHONE"] = NOT_DISCLOSED
     contacts = [v for v in (lead["HR EMAIL"], lead["HR PHONE"]) if v != NOT_DISCLOSED]
     lead["HR CONTACT"] = " | ".join(contacts) if contacts else NOT_DISCLOSED
-    lead["VERIFICATION"] = verification_label(email_status, email_status, bool(hr))
+    lead["EMAIL KIND"] = email_kind(lead["HR EMAIL"])
+    lead["VERIFICATION"] = verification_label(lead["HR EMAIL"], email_status, bool(hr))
     return lead
 
 
