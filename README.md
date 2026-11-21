@@ -23,7 +23,7 @@ Find Leads flow:
 2. "Discover new" starts a background scraper job; results are saved to the same table.
 3. A lead moves to My Leads (and is auto-tagged) only when the user adds it.
 
-Lead import: CSV or Excel (`.xlsx`, first sheet) from Leads, then Import. Excel is converted to CSV in the browser and validated by the same backend import.
+Upload CSV / Excel (Leads page, one button): choose a `.csv`, `.xlsx` or `.xls` file and click Run Scraper. The browser sends the file to the backend (`POST /api/leads/ingest`), the backend forwards it to the scraper service (`http://scraper:8000/ingest`, an internal address the browser never sees) and the page polls `GET /api/leads/ingest/:jobId`. The scraper validates every row with the same rules and intelligent tool as `pilot.py ingest` and returns real counts (total, qualified, rejected, duplicates, invalid email / phone) with a reason for each rejected row. Nothing is saved automatically: the user ticks the qualified leads and clicks Add selected (or Add all), which calls `POST /api/leads/ingest/:jobId/save`. Phone-only rows are listed but never saved to the CRM.
 
 ## Stack
 - Frontend: React + Vite
@@ -49,7 +49,7 @@ docker compose up --build
 
 Open `http://localhost:8080`. The backend applies migrations on start.
 
-Optional scraper settings (all have safe defaults): `SCRAPER_ENGINE` (`linkedin`, `serper`, `both`), `SEARCH_TIME_BUDGET` (seconds, default 40), `ENABLE_OSM` (`0` to turn off OpenStreetMap), `SERPER_API_KEY`, `APOLLO_API_KEY` (Apollo stays manual and off by default). See `scraper/README.md`.
+Optional scraper settings (all have safe defaults): `ACCEPT_HR_MAILBOX` (1 = hr@/careers@ count as valid emails, see `scraper/README.md`), `DISCOVERY_MAX_COMPANIES`, `SCRAPER_ENGINE` (`linkedin`, `serper`, `both`), `SEARCH_TIME_BUDGET` (seconds, default 40), `ENABLE_OSM` (`0` to turn off OpenStreetMap), `SERPER_API_KEY`, `APOLLO_API_KEY` (Apollo stays manual and off by default). See `scraper/README.md`.
 
 ## Local setup (without Docker)
 

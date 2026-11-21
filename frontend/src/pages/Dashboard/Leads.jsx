@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { pageCache } from "@/utils/pageCache";
+import UploadScraperPanel from "@/components/leads/UploadScraperPanel";
 import { useAuth } from "@/context/AuthContext";
 
 const FIND_MAX_WAIT_MS = 120000; // never show "Searching..." for more than 2 minutes
@@ -77,7 +78,6 @@ const Leads = () => {
   });
 
   const [showCreate, setShowCreate] = useState(false);
-  const [showImport, setShowImport] = useState(false);
   const [showFindLeads, setShowFindLeads] = useState(false);
 
   const [tags, setTags] = useState([]);
@@ -89,7 +89,30 @@ const Leads = () => {
     status: "new",
     source: "website",
   });
-  const [csv, setCsv] = useState("");
+  const [showScraper, setShowScraper] = useState(false);
+  const [showFilterMenu, setShowFilterMenu] = useState(false);
+  const filterMenuRef = useRef(null);
+
+  // Only one panel is open at a time: opening one closes the others.
+  const openPanel = (name) => {
+    setShowScraper(name === "scraper" ? (p) => !p : false);
+    setShowFindLeads(name === "find" ? (p) => !p : false);
+    setShowCreate(name === "create" ? (p) => !p : false);
+  };
+
+  useEffect(() => {
+    if (!showFilterMenu) return undefined;
+    const close = (e) => {
+      if (filterMenuRef.current && !filterMenuRef.current.contains(e.target)) setShowFilterMenu(false);
+    };
+    const esc = (e) => e.key === "Escape" && setShowFilterMenu(false);
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", close);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [showFilterMenu]);
   const [savedSearches, setSavedSearches] = useState([]);
 
   // Find Leads states
@@ -505,7 +528,37 @@ const Leads = () => {
       "inquiry",
       "apply",
       "team",
+      "sales",
+      "marketing",
+      "billing",
+      "accounts",
+      "account",
+      "finance",
+      "legal",
+      "press",
+      "media",
+      "privacy",
+      "abuse",
+      "noreply",
+      "no-reply",
+      "webmaster",
+      "postmaster",
+      "feedback",
+      "help",
+      "service",
+      "services",
+      "customercare",
+      "customer-care",
+      "enquiries",
+      "partners",
+      "partnership",
+      "business",
+      "general",
+      "reception",
     ];
+
+    // An HR mailbox (hr@, careers@ ...) is allowed when the scraper marked it valid (ACCEPT_HR_MAILBOX=1).
+    if (lead["EMAIL KIND"] === "hr_mailbox" && lead["EMAIL STATUS"] === "Valid") return true;
 
     return !genericNames.includes(localPart);
   };
@@ -606,54 +659,6 @@ const Leads = () => {
     }
   };
 
-  // Turn the first sheet of an .xlsx file into CSV text, so the same backend
-  // import (and its validation) is used for both formats.
-  const xlsxToCsv = async (file) => {
-    const { default: readXlsxFile } = await import("read-excel-file");
-    const rows = await readXlsxFile(file);
-    const cell = (v) => {
-      if (v === null || v === undefined) return "";
-      const str = v instanceof Date ? v.toISOString() : String(v);
-      return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
-    };
-    return rows.map((row) => row.map(cell).join(",")).join("\n");
-  };
-
-  const importLeads = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = null;
-
-    if (!file) return;
-
-    const finish = async (text) => {
-      try {
-        const r = await leadService.import(text);
-
-        toast.success(
-          `Imported ${r.created} new, updated ${r.updated}, ${r.failed} failed`
-        );
-
-        setShowImport(false);
-        load(1, filters);
-      } catch (err) {
-        toast.error(err.message || "Failed to import file");
-      }
-    };
-
-    if (/\.xlsx$/i.test(file.name)) {
-      try {
-        await finish(await xlsxToCsv(file));
-      } catch (err) {
-        toast.error("Could not read this Excel file. Save it as .xlsx or .csv and try again.");
-      }
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = (event) => finish(event.target.result);
-    reader.readAsText(file);
-  };
-
   const saveSearch = async () => {
     const name = prompt("Name this search");
 
@@ -749,16 +754,8 @@ const Leads = () => {
 
           {isMember && (
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="secondary"
-                onClick={() => setShowImport((p) => !p)}
-                className={
-                  !darkMode
-                    ? "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50"
-                    : "bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700"
-                }
-              >
-                <Upload className="h-4 w-4" /> Import CSV / Excel
+              <Button onClick={() => openPanel("scraper")}>
+                <Upload className="h-4 w-4" /> Upload CSV / Excel
               </Button>
 
               <a
@@ -779,7 +776,7 @@ const Leads = () => {
               </a>
 
               <Button
-                onClick={() => setShowFindLeads((p) => !p)}
+                onClick={() => openPanel("find")}
                 variant="secondary"
                 className={
                   !darkMode
@@ -791,7 +788,7 @@ const Leads = () => {
               </Button>
 
               <Button
-                onClick={() => setShowCreate((p) => !p)}
+                onClick={() => openPanel("create")}
                 className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf]"
               >
                 <Plus className="h-4 w-4" /> New Lead
@@ -801,132 +798,16 @@ const Leads = () => {
         </div>
       </div>
 
-      {/* Filters */}
-      <section>
-        <SectionHeading label="Filters" darkMode={darkMode} />
-
-        <div className={`rounded-2xl p-5 border ${card}`}>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="min-w-[200px] flex-1">
-              <input
-                placeholder="Search by name, email, company…"
-                value={filters.search}
-                onChange={(e) =>
-                  setFilters((p) => ({
-                    ...p,
-                    search: e.target.value,
-                  }))
-                }
-                className={`w-full rounded-xl border px-3 py-2 text-sm ${inputBg}`}
-              />
-            </div>
-
-            <select
-              value={filters.status}
-              onChange={(e) =>
-                setFilters((p) => ({
-                  ...p,
-                  status: e.target.value,
-                }))
-              }
-              className={`rounded-xl border px-3 py-2 text-sm ${inputBg}`}
-            >
-              <option value="">All Statuses</option>
-              {[
-                "new",
-                "contacted",
-                "qualified",
-                "in_progress",
-                "converted",
-                "closed",
-                "lost",
-              ].map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-
-            <select
-              value={filters.source}
-              onChange={(e) =>
-                setFilters((p) => ({
-                  ...p,
-                  source: e.target.value,
-                }))
-              }
-              className={`rounded-xl border px-3 py-2 text-sm ${inputBg}`}
-            >
-              <option value="">All Sources</option>
-              {LEAD_SOURCES.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={filters.tagId}
-              onChange={(e) =>
-                setFilters((p) => ({
-                  ...p,
-                  tagId: e.target.value,
-                }))
-              }
-              className={`rounded-xl border px-3 py-2 text-sm ${inputBg}`}
-            >
-              <option value="">All Tags</option>
-              {tags.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-
-            <Button
-              onClick={saveSearch}
-              variant="secondary"
-              className={
-                !darkMode
-                  ? "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50"
-                  : "bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700"
-              }
-            >
-              <Save className="h-4 w-4" /> Save
-            </Button>
-          </div>
-
-          {savedSearches.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <span className={`text-xs ${subtext}`}>Saved:</span>
-
-              {savedSearches.map((s) => (
-                <div
-                  key={s.id}
-                  className={`inline-flex items-center gap-2 rounded-full border pl-3 pr-2 py-0.5 text-xs ${
-                    darkMode
-                      ? "border-slate-700 bg-slate-800 text-slate-300"
-                      : "border-slate-300 bg-slate-50 text-slate-700"
-                  }`}
-                >
-                  <button
-                    onClick={() => applySaved(s)}
-                    className="hover:text-[#00b5ad] font-medium transition-colors"
-                  >
-                    {s.name}
-                  </button>
-
-                  <button
-                    onClick={(e) => deleteSavedSearch(e, s.id)}
-                    className="rounded-full p-0.5 hover:bg-red-500/10 text-slate-400 hover:text-red-500 transition-colors"
-                    title="Delete search shortcut"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
+      {showScraper && (
+        <UploadScraperPanel
+          darkMode={darkMode}
+          onClose={() => setShowScraper(false)}
+          onSaved={() => {
+            load(1, filters);
+            loadCandidates(findQuery.trim());
+          }}
+        />
+      )}
 
       {/* Find Leads Section */}
       {showFindLeads && (
@@ -1005,7 +886,7 @@ const Leads = () => {
                 {discoverStatus === "error" && (
                   <>
                     <XCircle className="h-3.5 w-3.5 text-rose-500" />
-                    Could not find new leads right now.
+                    Could not find new leads right now{discoverNote ? `: ${discoverNote}` : "."}
                   </>
                 )}
               </p>
@@ -1022,6 +903,28 @@ const Leads = () => {
 
             {findStatus === "done" && (
               <div className="flex flex-col gap-4">
+                {findResults.length === 0 ? (
+                  <div className={`flex flex-col items-center gap-3 rounded-xl border border-dashed py-10 px-4 text-center ${darkMode ? "border-slate-700" : "border-slate-300"}`}>
+                    <Target className="h-8 w-8 text-[#00b5ad]" />
+                    <p className={`text-sm ${heading}`}>
+                      {findQuery.trim()
+                        ? `No saved leads match "${findQuery.trim()}".`
+                        : findInCrm > 0
+                          ? `No leads waiting. All ${findInCrm} saved leads are already in My Leads.`
+                          : "No saved leads yet."}
+                    </p>
+                    <p className={`text-xs ${subtext}`}>Discover new leads from the internet. They are saved here first, and you add the ones you want to My Leads.</p>
+                    <Button
+                      type="button"
+                      onClick={startDiscover}
+                      disabled={discoverStatus === "running"}
+                      className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf]"
+                    >
+                      {discoverStatus === "running" ? "Discovering..." : "Discover new"}
+                    </Button>
+                  </div>
+                ) : (
+                  <>
                 {(() => {
                   const st = getFindStats();
                   const items = [
@@ -1051,6 +954,9 @@ const Leads = () => {
                 <div className="flex justify-between items-center">
                   <p className={`text-sm ${subtext}`}>
                     Found {findResults.length} {findResults.length === 1 ? "lead" : "leads"}
+                    {findResults.length === 0 && findInCrm > 0
+                      ? ` · all ${findInCrm} saved leads are already in My Leads. Click "Discover new" to find more.`
+                      : ""}
                   </p>
 
                   <Button
@@ -1228,6 +1134,8 @@ const Leads = () => {
                     </div>
                   </div>
                 )}
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -1357,49 +1265,130 @@ const Leads = () => {
         </section>
       )}
 
-      {/* Import CSV */}
-      {showImport && (
-        <section>
-          <div className={`rounded-2xl p-6 border ${card}`}>
-            <h3 className={`text-base font-semibold mb-4 ${heading}`}>
-              Import CSV / Excel
-            </h3>
-
-            <p className={`text-sm mb-4 ${subtext}`}>
-              Upload a .csv or .xlsx file (first sheet) containing your leads. Required columns are:
-              {" "}
-              <code>name</code>, <code>email</code>.
-            </p>
-
-            <div className="flex flex-col gap-4">
-              <input
-                type="file"
-                accept=".csv,.xlsx"
-                onChange={importLeads}
-                className={`block w-full text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-[#00b5ad] file:text-white hover:file:bg-[#2dd4bf] cursor-pointer ${subtext}`}
-              />
-
-              <div className="flex gap-2">
-                <Button
-                  onClick={() => setShowImport(false)}
-                  variant="secondary"
-                  className={
-                    !darkMode
-                      ? "bg-white text-slate-700 border border-slate-300"
-                      : "bg-slate-800 text-slate-200 border border-slate-700"
-                  }
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          </div>
-        </section>
-      )}
-
       {/* Leads table */}
       <section>
-        <SectionHeading label="Your Leads" darkMode={darkMode} />
+        <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
+          <SectionHeading label="Your Leads" darkMode={darkMode} />
+
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              placeholder="Search name, email, company…"
+              value={filters.search}
+              onChange={(e) => setFilters((p) => ({ ...p, search: e.target.value }))}
+              className={`w-64 max-w-full rounded-xl border px-3 py-2 text-sm ${inputBg}`}
+            />
+
+            <div className="relative" ref={filterMenuRef}>
+              <Button
+                variant="secondary"
+                onClick={() => setShowFilterMenu((p) => !p)}
+                className={
+                  !darkMode
+                    ? "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50"
+                    : "bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700"
+                }
+              >
+                <Filter className="h-4 w-4" /> Filters
+                {[filters.status, filters.source, filters.tagId].filter(Boolean).length > 0 && (
+                  <span className="ml-1 rounded-full bg-[#00b5ad] px-1.5 text-[10px] font-semibold text-white">{[filters.status, filters.source, filters.tagId].filter(Boolean).length}</span>
+                )}
+              </Button>
+
+              {showFilterMenu && (
+                <div className={`absolute right-0 z-30 mt-2 w-64 rounded-xl border p-3 shadow-xl flex flex-col gap-2 ${card}`}>
+                  <select
+                    value={filters.status}
+                    onChange={(e) => setFilters((p) => ({ ...p, status: e.target.value }))}
+                    className={`rounded-xl border px-3 py-2 text-sm w-full ${inputBg}`}
+                  >
+                    <option value="">All Statuses</option>
+                    {["new", "contacted", "qualified", "in_progress", "converted", "closed", "lost"].map((st) => (
+                      <option key={st}>{st}</option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={filters.source}
+                    onChange={(e) => setFilters((p) => ({ ...p, source: e.target.value }))}
+                    className={`rounded-xl border px-3 py-2 text-sm w-full ${inputBg}`}
+                  >
+                    <option value="">All Sources</option>
+                    {LEAD_SOURCES.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={filters.tagId}
+                    onChange={(e) => setFilters((p) => ({ ...p, tagId: e.target.value }))}
+                    className={`rounded-xl border px-3 py-2 text-sm w-full ${inputBg}`}
+                  >
+                    <option value="">All Tags</option>
+                    {tags.map((t) => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
+                    ))}
+                  </select>
+
+                  {[filters.status, filters.source, filters.tagId].filter(Boolean).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFilters((p) => ({ ...p, status: "", source: "", tagId: "" }))}
+                      className="text-xs text-[#00b5ad] text-left hover:underline"
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <Button
+              onClick={saveSearch}
+              variant="secondary"
+              className={
+                !darkMode
+                  ? "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50"
+                  : "bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700"
+              }
+            >
+              <Save className="h-4 w-4" /> Save
+            </Button>
+          </div>
+        </div>
+
+        <div className="mb-3">
+          {savedSearches.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={`text-xs ${subtext}`}>Saved:</span>
+
+              {savedSearches.map((s) => (
+                <div
+                  key={s.id}
+                  className={`inline-flex items-center gap-2 rounded-full border pl-3 pr-2 py-0.5 text-xs ${
+                    darkMode
+                      ? "border-slate-700 bg-slate-800 text-slate-300"
+                      : "border-slate-300 bg-slate-50 text-slate-700"
+                  }`}
+                >
+                  <button
+                    onClick={() => applySaved(s)}
+                    className="hover:text-[#00b5ad] font-medium transition-colors"
+                  >
+                    {s.name}
+                  </button>
+
+                  <button
+                    onClick={(e) => deleteSavedSearch(e, s.id)}
+                    className="rounded-full p-0.5 hover:bg-red-500/10 text-slate-400 hover:text-red-500 transition-colors"
+                    title="Delete search shortcut"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {error && (
           <ErrorBanner

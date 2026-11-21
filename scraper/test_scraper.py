@@ -1,7 +1,8 @@
 """Offline tests for the scraper (no internet, no browser). Run: python test_scraper.py"""
 import os
 import json
-os.environ.setdefault("ENABLE_OSM", "0")  # tests never touch the network
+os.environ.setdefault("ENABLE_OSM", "0")
+os.environ["ACCEPT_HR_MAILBOX"] = "0"  # the strict team rule is the default; the switch is tested below  # tests never touch the network
 import sys
 import tempfile
 import time
@@ -289,7 +290,7 @@ try:
         seen_args.update(kw)
         return jobs_li
     main.run_master_job_army = fake_li
-    main.discover = lambda leads, n: ([site_lead], {"companies_without_contact": 1, "discovered": 1, "domain_not_found": 0, "nothing_public": 0})
+    main.discover = lambda leads, n=None, **kw: ([site_lead], {"companies_without_contact": 1, "discovered": 1, "domain_not_found": 0, "nothing_public": 0})
     main.SCRAPER_ENGINE = "linkedin"
     r_disc = Req("*", "discover")
     res, note = main.smart_search(r_disc)
@@ -329,7 +330,7 @@ try:
     main.find_hr_contacts = lambda company, domain, budget=None: [{"COMPANY": company, "HR NAME": "Asha Rao", "HR TITLE": "TA Lead", "HR EMAIL": "asha.rao@alphasoft.com",
                                                                 "HR PHONE": "Not Disclosed", "HR CONTACT": "asha.rao@alphasoft.com", "SOURCE": "Apollo (API)"}]
     main.run_master_job_army = lambda **kw: [dict(jobs_li[1])]
-    main.discover = lambda leads, n: ([], {"companies_without_contact": 1, "discovered": 0, "domain_not_found": 0, "nothing_public": 1})
+    main.discover = lambda leads, n=None, **kw: ([], {"companies_without_contact": 1, "discovered": 0, "domain_not_found": 0, "nothing_public": 1})
     res, note = main.smart_search(Req("*", "discover"))
     check("discover + Apollo key: Apollo-verified HR lead reaches the list through the tool", len(res) == 1 and res[0]["HR EMAIL"] == "asha.rao@alphasoft.com" and res[0]["TOOL_SELECTED"] and "Apollo" in note)
     os.environ.pop("APOLLO_API_KEY", None)
@@ -372,6 +373,131 @@ os.environ["ENABLE_OSM"] = "0"
 check("osm: ENABLE_OSM=0 turns it off", osm.osm_companies("software", "Pune", 5, post=lambda url, q: json.dumps(payload)) == [])
 rows = osm.as_job_rows(parsed, "software developer", "Hyderabad")
 check("osm: rows look like job leads (company, title, no HR contact)", rows[0]["COMPANY"] == "Alpha Soft" and rows[0]["HR CONTACT"] == "Not disclosed")
+
+# ---- Upload ingestion (Leads page: Upload Excel / Run Scraper) -------------------
+import base64 as _b64
+import ingest_upload as iu
+
+csv_text = ("Name,Email,Mobile,Company,Job Title\n"
+            "Asha Rao,asha.rao@acmetech.in,9876501234,Acme Tech,HR Manager\n"
+            "Asha Again,asha.rao@acmetech.in,,Acme Tech,HR\n"
+            "Careers Desk,careers@acmetech.in,,Acme Tech,\n"
+            "Temp Guy,temp@mailinator.com,,Temp Co,\n"
+            "Bad Mail,not-an-email,9123456780,Beta,HR\n"
+            "Phone Only,,9812345670,Gamma,HR\n"
+            "Dummy,,12345,Delta,HR\n"
+            ",,,,\n")
+rep = iu.run_ingest("leads.csv", csv_text.encode())
+st = {r["name"]: r for r in rep["rows"]}
+sm = rep["summary"]
+check("ingest: total counts only non-blank rows", sm["total"] == 7)
+check("ingest: valid individual email is qualified with a score", st["Asha Rao"]["status"] == "qualified" and st["Asha Rao"]["score"] > 0)
+check("ingest: same email twice is a duplicate with the row number", st["Asha Again"]["status"] == "duplicate" and "row 2" in st["Asha Again"]["reasons"][0])
+check("ingest: generic and disposable emails are rejected with reasons", st["Careers Desk"]["status"] == "rejected" and "Generic" in st["Careers Desk"]["reasons"][0] and st["Temp Guy"]["status"] == "rejected" and "Disposable" in st["Temp Guy"]["reasons"][0])
+check("ingest: bad email with a valid mobile is phone-only, never qualified", st["Bad Mail"]["status"] == "phone_only")
+check("ingest: no email + valid mobile is phone-only", st["Phone Only"]["status"] == "phone_only")
+check("ingest: dummy number is rejected and counted as invalid phone", st["Dummy"]["status"] == "rejected" and sm["invalid_phone"] >= 1)
+check("ingest: invalid emails are counted", sm["invalid_email"] >= 2)
+check("ingest: counts add up (no invented numbers)", sm["qualified"] + sm["phone_only"] + sm["rejected"] + sm["duplicates"] == sm["total"])
+
+def ingest_error(name, data):
+    try:
+        iu.run_ingest(name, data)
+    except iu.UploadError as e:
+        return e.code
+    return None
+check("ingest: wrong file type", ingest_error("leads.pdf", b"x") == "invalid_format")
+check("ingest: empty file", ingest_error("leads.csv", b"") == "empty_file")
+check("ingest: header only", ingest_error("leads.csv", b"Name,Email\n") == "empty_file")
+check("ingest: missing email/phone columns", ingest_error("leads.csv", b"Foo,Bar\n1,2\n") == "missing_columns")
+check("ingest: corrupted xlsx", ingest_error("leads.xlsx", b"not a zip") == "unreadable")
+import pandas as _pd, io as _io
+buf = _io.BytesIO()
+_pd.DataFrame({"HR Name": ["Ravi K"], "HR Email": ["ravi.k@zenithsoft.in"], "Mobile NO:": ["9876501234"], "Apollo Verified": ["Yes"]}).to_excel(buf, index=False)
+x = iu.run_ingest("sheet.xlsx", buf.getvalue())
+check("ingest: .xlsx with the pilot worksheet headers works", x["summary"]["qualified"] == 1)
+buf = _io.BytesIO()
+_pd.DataFrame({"HR Name": ["Ravi K"], "HR Email": ["ravi.k@zenithsoft.in"], "Apollo Verified": [""]}).to_excel(buf, index=False)
+check("ingest: Apollo column present but not Yes is rejected", iu.run_ingest("sheet.xlsx", buf.getvalue())["summary"]["rejected"] == 1)
+
+try:
+    from fastapi.testclient import TestClient
+    import main as _main
+    client = TestClient(_main.app)
+    r = client.post("/ingest", json={"filename": "leads.csv", "content_base64": _b64.b64encode(csv_text.encode()).decode()})
+    jid = r.json().get("job_id")
+    got = client.get(f"/ingest/{jid}").json()
+    check("api: /ingest starts a job and /ingest/{id} returns a finished report", r.status_code == 200 and got["status"] == "done" and got["summary"]["qualified"] == 1 and got["processed"] == got["total"] == 7)
+    bad = client.post("/ingest", json={"filename": "leads.csv", "content_base64": "###"})
+    check("api: invalid base64 is a 400", bad.status_code == 400)
+    jid2 = client.post("/ingest", json={"filename": "a.pdf", "content_base64": _b64.b64encode(b"x").decode()}).json()["job_id"]
+    e = client.get(f"/ingest/{jid2}").json()
+    check("api: file errors come back as status=error with a code", e["status"] == "error" and e["error_code"] == "invalid_format")
+    check("api: unknown job is 404", client.get("/ingest/nope").status_code == 404)
+except ImportError as _e:
+    print(f"SKIP api tests: {_e}")
+
+# ---- Crawler: page parser, HR-mailbox switch, parallel discovery ------------------
+import page_contacts as pcn
+import lead_validation as lv
+import company_discovery as cd2
+
+def _cf(email, key=0x42):
+    return f"{key:02x}" + "".join(f"{ord(c) ^ key:02x}" for c in email)
+
+page = f'''<div><h3>Priya Sharma</h3><p>Head of Talent Acquisition</p><a href="mailto:priya.sharma@zentech.in">Email</a></div>
+<a data-cfemail="{_cf("hr@zentech.in")}">[email protected]</a>
+<p>Write: rohan.k [at] zentech [dot] in</p><p>Sales: sales&#64;zentech.in</p><p>Partner: x@other.com logo@zentech.in.png</p>
+<script type="application/ld+json">{{"employee":{{"@type":"Person","name":"Anita Rao","jobTitle":"HR Manager","email":"anita.rao@zentech.in"}}}}</script>
+<a href="/our-team">Team</a><a href="/blog">Blog</a><a href="https://other.com/contact">x</a>'''
+got = {c["email"]: c for c in pcn.extract_contacts(page, "zentech.in")}
+check("parser: finds mailto, Cloudflare-protected, [at]/[dot] and &#64; emails on the company domain only",
+      {"priya.sharma@zentech.in", "hr@zentech.in", "rohan.k@zentech.in", "sales@zentech.in", "anita.rao@zentech.in"} == set(got))
+check("parser: no partner domain or image file names", not any(e.endswith(".png") or e.endswith("other.com") for e in got))
+check("parser: name and title printed next to an email are attached (JSON-LD and page text)",
+      got["priya.sharma@zentech.in"]["name"] == "Priya Sharma" and "Talent Acquisition" in got["priya.sharma@zentech.in"]["title"] and got["anita.rao@zentech.in"]["title"] == "HR Manager")
+check("parser: one person's name is never given to another address", got["rohan.k@zentech.in"]["name"] == "" and got["hr@zentech.in"]["name"] == "")
+check("parser: internal links keep only same-site careers/team/contact pages", pcn.internal_links(page, "https://www.zentech.in/") == ["https://www.zentech.in/our-team"])
+
+os.environ["ACCEPT_HR_MAILBOX"] = "1"
+check("HR-mailbox switch ON: hr@/careers@/recruitment@ are valid, info@/support@/sales@ stay generic",
+      [lv.validate_email(x) for x in ("hr@a.com", "careers@a.com", "recruitment@a.com", "hr.india@a.com", "info@a.com", "support@a.com", "sales@a.com")] == ["Valid", "Valid", "Valid", "Valid", "Generic", "Generic", "Generic"])
+check("HR-mailbox switch ON: email kind and label", lv.email_kind("careers@a.com") == "hr_mailbox" and lv.email_kind("a.b@a.com") == "personal" and lv.email_kind("info@a.com") == "generic" and lv.verification_label("careers@a.com", "Valid", False) == "Unverified (HR mailbox)")
+os.environ["ACCEPT_HR_MAILBOX"] = "0"
+check("HR-mailbox switch OFF (default): hr@ is generic again", lv.validate_email("hr@a.com") == "Generic" and lv.verification_label("hr@a.com", "Generic", False) == "Unverified (generic email)")
+
+# a site whose team page is not on a standard path: found by following the home page links
+site = {
+    "https://www.deepco.in": '<title>Deepco</title><a href="/meet-the-people">People</a><a href="/contact">Contact</a>',
+    "https://www.deepco.in/meet-the-people": '<h4>Kavya Menon</h4><p>HR Manager</p><a href="mailto:kavya.menon@deepco.in">mail</a>',
+    "https://www.deepco.in/contact": "Write to careers@deepco.in or +91 98220 11223",
+}
+fk = lambda u: site.get(u, "")
+pcs = cd2.extract_public_contacts("deepco.in", fk)
+check("crawler: follows home-page links to a non-standard team page; named person ranks first", pcs["emails"][0] == "kavya.menon@deepco.in" and pcs["people"][0]["name"] == "Kavya Menon")
+lead_d, why = cd2.discover_company({"company": "Deepco", "positions": ["Dev"], "locations": ["Pune"], "job_urls": ["u"]}, fk)
+check("crawler: lead gets the person's name, title and a personal email (valid, not generic)", lead_d["HR NAME"] == "Kavya Menon" and lead_d["HR TITLE"] == "HR Manager" and lead_d["EMAIL STATUS"] == "Valid" and lead_d["EMAIL KIND"] == "personal")
+os.environ["ACCEPT_HR_MAILBOX"] = "1"
+site2 = {"https://www.solo.in": "<title>Solo</title>", "https://www.solo.in/careers": "Mail jobs@solo.in"}
+lead_h, _ = cd2.discover_company({"company": "Solo", "positions": [], "locations": [], "job_urls": []}, lambda u: site2.get(u, ""))
+check("crawler + switch ON: a published HR mailbox becomes a valid, labelled lead", lead_h["EMAIL STATUS"] == "Valid" and lead_h["EMAIL KIND"] == "hr_mailbox" and "HR mailbox" in lead_h["VERIFICATION"] and lead_h["SCORE"] <= 70)
+os.environ["ACCEPT_HR_MAILBOX"] = "0"
+
+import time as _t, threading as _th
+many = [{"COMPANY": f"Parallel Co {i}", "JOB TITLE": "Dev", "HR CONTACT": lv.NOT_DISCLOSED} for i in range(12)]
+slow_calls = []
+def slow_fetch(u):
+    _t.sleep(0.05)
+    slow_calls.append(_th.current_thread().name)
+    host = u.split("/")[2].replace("www.", "")
+    if u.count("/") == 2 and "parallel" in host:
+        return f"<title>{host}</title>"
+    return f"mail hello.person{host.split('.')[0][-2:]}@{host}" if u.endswith("/contact") else ""
+t0 = _t.time()
+out_p, st_p = cd2.discover(many, 12, slow_fetch, pause=0, workers=6)
+check("crawler: companies are crawled in parallel (several threads used)", len(set(slow_calls)) > 1 and st_p["companies_without_contact"] == 12)
+out_b, st_b = cd2.discover(many, 12, slow_fetch, pause=0, workers=1, time_budget=0.0001)
+check("crawler: time budget stops the run and reports companies not reached", st_b["not_reached"] > 0 and st_b["discovered"] < 12)
 
 print(f"\nRESULT: {passed}/{total} passed; {total - passed} failed")
 sys.exit(0 if passed == total else 1)

@@ -22,6 +22,13 @@ export const leadService = {
   import: (csv) => unwrap(api.post("/csv/leads/import", { csv })),
   find: (searchQuery, searchType) =>
     unwrap(api.post("/leads/find", searchType ? { searchQuery, searchType } : { searchQuery })),
+  ingestStart: (file) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return unwrap(api.post("/leads/ingest", fd, { headers: { "Content-Type": "multipart/form-data" }, timeout: 60000 }));
+  },
+  ingestStatus: (jobId) => unwrap(api.get(`/leads/ingest/${jobId}`)),
+  ingestSave: (jobId, rows) => unwrap(api.post(`/leads/ingest/${jobId}/save`, rows ? { rows } : {})),
   candidates: (search = "") => unwrap(api.get("/leads/find/candidates", { params: search ? { search } : {} })),
   getFindStatus: (jobId) => unwrap(api.get(`/leads/find/${jobId}`)),
   confirmFind: (jobId, selectedLeads) => unwrap(api.post(`/leads/find/${jobId}/confirm`, { selectedLeads })),
