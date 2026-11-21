@@ -606,16 +606,27 @@ const Leads = () => {
     }
   };
 
+  // Turn the first sheet of an .xlsx file into CSV text, so the same backend
+  // import (and its validation) is used for both formats.
+  const xlsxToCsv = async (file) => {
+    const { default: readXlsxFile } = await import("read-excel-file");
+    const rows = await readXlsxFile(file);
+    const cell = (v) => {
+      if (v === null || v === undefined) return "";
+      const str = v instanceof Date ? v.toISOString() : String(v);
+      return /[",\n\r]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+    return rows.map((row) => row.map(cell).join(",")).join("\n");
+  };
+
   const importLeads = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = null;
 
     if (!file) return;
 
-    const reader = new FileReader();
-
-    reader.onload = async (event) => {
+    const finish = async (text) => {
       try {
-        const text = event.target.result;
         const r = await leadService.import(text);
 
         toast.success(
@@ -625,12 +636,22 @@ const Leads = () => {
         setShowImport(false);
         load(1, filters);
       } catch (err) {
-        toast.error(err.message || "Failed to import CSV");
+        toast.error(err.message || "Failed to import file");
       }
     };
 
+    if (/\.xlsx$/i.test(file.name)) {
+      try {
+        await finish(await xlsxToCsv(file));
+      } catch (err) {
+        toast.error("Could not read this Excel file. Save it as .xlsx or .csv and try again.");
+      }
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => finish(event.target.result);
     reader.readAsText(file);
-    e.target.value = null;
   };
 
   const saveSearch = async () => {
@@ -737,7 +758,7 @@ const Leads = () => {
                     : "bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700"
                 }
               >
-                <Upload className="h-4 w-4" /> Import CSV
+                <Upload className="h-4 w-4" /> Import CSV / Excel
               </Button>
 
               <a
@@ -1341,11 +1362,11 @@ const Leads = () => {
         <section>
           <div className={`rounded-2xl p-6 border ${card}`}>
             <h3 className={`text-base font-semibold mb-4 ${heading}`}>
-              Import CSV
+              Import CSV / Excel
             </h3>
 
             <p className={`text-sm mb-4 ${subtext}`}>
-              Upload a .csv file containing your leads. Required columns are:
+              Upload a .csv or .xlsx file (first sheet) containing your leads. Required columns are:
               {" "}
               <code>name</code>, <code>email</code>.
             </p>
@@ -1353,7 +1374,7 @@ const Leads = () => {
             <div className="flex flex-col gap-4">
               <input
                 type="file"
-                accept=".csv"
+                accept=".csv,.xlsx"
                 onChange={importLeads}
                 className={`block w-full text-sm file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-[#00b5ad] file:text-white hover:file:bg-[#2dd4bf] cursor-pointer ${subtext}`}
               />
