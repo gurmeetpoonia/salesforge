@@ -9,6 +9,7 @@ import uuid
 
 from lead_validation import NOT_DISCLOSED, is_blank, score_lead, verification_label
 from apollo_client import ApolloError, apollo_enabled, find_hr_contacts
+from osm_discovery import as_job_rows, osm_companies
 from company_discovery import collect_companies, discover, find_domain
 from intelligent_filter import apply_filter, filter_enabled
 from linkedin_hr_scraper import HR_EXCEL_FILE, match_existing_hr, run_master_job_army
@@ -34,6 +35,7 @@ jobs: Dict[str, Dict[str, Any]] = {}
 #   serper             - the multi-platform Serper search in master_job_army.py (needs SERPER_API_KEY).
 #   both               - LinkedIn first; if it finds nothing and SERPER_API_KEY is set, use Serper.
 SCRAPER_ENGINE = os.environ.get("SCRAPER_ENGINE", "linkedin").strip().lower()
+SEARCH_TIME_BUDGET = float(os.environ.get("SEARCH_TIME_BUDGET", "40"))  # seconds per live LinkedIn search
 DEFAULT_DISCOVERY_QUERY = os.environ.get("DEFAULT_DISCOVERY_QUERY", "Software Developer")
 DEFAULT_DISCOVERY_LOCATION = os.environ.get("DEFAULT_DISCOVERY_LOCATION", "India")
 scrape_lock = threading.Lock()  # the Serper engine drives Chromium: one run at a time (memory)
@@ -138,7 +140,8 @@ def discover_search(req):
     problems, linkedin_jobs, other_jobs = [], [], []
     try:
         linkedin_jobs = run_master_job_army(search_query=query, headful=bool(req.headful), limit=None,
-                                            location=location, max_pages=int(req.max_pages or 2))
+                                            location=location, max_pages=int(req.max_pages or 2),
+                                            time_budget=SEARCH_TIME_BUDGET)
     except Exception as e:  # LinkedIn blocked / offline: the other sources still run
         problems.append(f"LinkedIn: {e}")
     if os.environ.get("SERPER_API_KEY") and SCRAPER_ENGINE in ("serper", "both", "linkedin"):
@@ -147,6 +150,12 @@ def discover_search(req):
         except Exception as e:
             problems.append(f"Other job sites: {e}")
     jobs_found = linkedin_jobs + other_jobs
+    try:  # free map source (OpenStreetMap): extra companies for the website discovery below
+        maps_rows = as_job_rows(osm_companies(query, location), query, location)
+        if maps_rows:
+            jobs_found = jobs_found + maps_rows
+    except Exception as e:
+        problems.append(f"OpenStreetMap: {e}")
     with_contact = [j for j in jobs_found if str(j.get("HR EMAIL") or NOT_DISCLOSED) != NOT_DISCLOSED
                     or str(j.get("HR PHONE") or NOT_DISCLOSED) != NOT_DISCLOSED]
     from_websites, stats = [], {"companies_without_contact": 0, "discovered": 0, "domain_not_found": 0, "nothing_public": 0}
@@ -226,6 +235,7 @@ def smart_search(req: ScrapeRequest):
                 limit=None if filter_enabled() else req.limit,
                 location=req.location or "",
                 max_pages=int(req.max_pages or 2),
+                time_budget=SEARCH_TIME_BUDGET,
             )
         except Exception as e:  # LinkedIn blocked / network error: fall back to the HR data
             results, linkedin_error = [], str(e)
@@ -235,7 +245,16 @@ def smart_search(req: ScrapeRequest):
         except Exception as e:
             linkedin_error = f"{linkedin_error} Serper: {e}".strip()
     if results:
-        return _finish(results, "", req)
+        # Also show HR records of a company/person with this name that LinkedIn did not list (instant, no network).
+        seen = {(str(r.get("HR EMAIL") or "").lower() or str(r.get("JOB URL") or "")) for r in results}
+        extra = []
+        for kind in ("company", "name"):
+            for hr in search_hr_file(query, kind, 50):
+                key = str(hr.get("HR EMAIL") or "").lower() or str(hr.get("JOB URL") or "")
+                if key and key not in seen:
+                    seen.add(key)
+                    extra.append(hr)
+        return _finish(results + extra, "", req)
     # LinkedIn gave nothing: the text may be a company or an HR name, so try the HR data.
     for kind in ("company", "name"):
         hr_results = search_hr_file(query, kind, 1000)
@@ -273,7 +292,7 @@ def run_discovery(job_id: str, req: DiscoverRequest):
     jobs[job_id]["status"] = "running"
     try:
         scraped = run_master_job_army(search_query=req.query, limit=None, location=req.location or "",
-                                      max_pages=int(req.max_pages or 2))
+                                      max_pages=int(req.max_pages or 2), time_budget=SEARCH_TIME_BUDGET)
         found, stats = discover(scraped, int(req.max_companies or 20))
         note = (f"Company discovery: {stats['companies_without_contact']} companies without an HR contact, "
                 f"{stats['discovered']} with public contacts, {stats['domain_not_found']} website not found, "
