@@ -1,5 +1,7 @@
 """Offline tests for the scraper (no internet, no browser). Run: python test_scraper.py"""
 import os
+import json
+os.environ.setdefault("ENABLE_OSM", "0")  # tests never touch the network
 import sys
 import tempfile
 import time
@@ -333,6 +335,43 @@ try:
     os.environ.pop("APOLLO_API_KEY", None)
 except ImportError as e:
     print("[SKIP] FastAPI tests:", e)
+
+
+# ---- time budget + parallel detail fetch -------------------------------------
+import threading  # noqa: E402
+import osm_discovery as osm  # noqa: E402
+slow_calls = []
+def slow_fetch(url):
+    if "jobPosting" in url or "jobs-guest/jobs/api/jobPosting" in url:
+        slow_calls.append(url)
+        time.sleep(0.6)
+    return fake_fetch(url)
+t0 = time.monotonic()
+budget_leads = m.run_master_job_army("python developer", limit=None, fetch=slow_fetch, hr_index={}, use_browser_fallback=False,
+                                     pause=0, time_budget=1.0, workers=4)
+elapsed = time.monotonic() - t0
+check("time budget: the search returns quickly and still gives leads from the cards", elapsed < 8 and len(budget_leads) >= 1)
+t0 = time.monotonic()
+m.run_master_job_army("python developer", limit=None, fetch=slow_fetch, hr_index={}, use_browser_fallback=False, pause=0, time_budget=0.01, workers=4)
+check("time budget: an exhausted budget skips the detail pages instead of waiting", time.monotonic() - t0 < 6)
+
+# ---- OpenStreetMap (free map source) ------------------------------------------
+payload = {"elements": [
+    {"tags": {"name": "Alpha Soft", "office": "it", "website": "https://alphasoft.com", "phone": "+91 40 1234 5678", "addr:city": "Hyderabad"}},
+    {"tags": {"name": "alpha soft"}},
+    {"tags": {"office": "it"}},
+    {"tags": {"name": "Beta Labs", "contact:email": "hello@betalabs.in"}},
+]}
+parsed = osm.parse_elements(payload)
+check("osm: elements are parsed, unnamed and duplicate names are dropped", [c["company"] for c in parsed] == ["Alpha Soft", "Beta Labs"] and parsed[0]["website"] == "https://alphasoft.com" and parsed[1]["email"] == "hello@betalabs.in")
+os.environ["ENABLE_OSM"] = "1"
+got = osm.osm_companies("software developer", "Hyderabad", 10, post=lambda url, q: json.dumps(payload))
+check("osm: companies come back through an injected poster, query uses the city", len(got) == 2 and "Hyderabad" in osm.build_query("software developer", "Hyderabad", 10))
+check("osm: a network error returns [] (fail-soft)", osm.osm_companies("x", "y", 5, post=lambda url, q: (_ for _ in ()).throw(OSError("down"))) == [])
+os.environ["ENABLE_OSM"] = "0"
+check("osm: ENABLE_OSM=0 turns it off", osm.osm_companies("software", "Pune", 5, post=lambda url, q: json.dumps(payload)) == [])
+rows = osm.as_job_rows(parsed, "software developer", "Hyderabad")
+check("osm: rows look like job leads (company, title, no HR contact)", rows[0]["COMPANY"] == "Alpha Soft" and rows[0]["HR CONTACT"] == "Not disclosed")
 
 print(f"\nRESULT: {passed}/{total} passed; {total - passed} failed")
 sys.exit(0 if passed == total else 1)

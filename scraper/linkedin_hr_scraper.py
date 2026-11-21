@@ -18,6 +18,7 @@ by URL, then by company + title, then by company alone. Every HR email / phone i
 lead_validation.py before it can reach the CRM.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import html as _html
 import os
 import random
@@ -307,11 +308,24 @@ def build_lead(job: Dict[str, str], detail: Dict[str, Any], query: str) -> Dict[
     }
 
 
+def fast_fetch(url: str) -> str:
+    """Interactive searches: one retry and a short timeout, so a blocked LinkedIn never stalls the UI."""
+    return http_fetch(url, retries=2, timeout=12)
+
+
+def detail_fetch_quick(url: str) -> str:
+    return http_fetch(url, retries=1, timeout=8)
+
+
 def run_master_job_army(search_query: Optional[str] = None, headful: bool = False, limit: Optional[int] = 10,
                         location: str = "", max_pages: int = 2, fetch: Fetcher = http_fetch,
                         hr_index: Optional[Dict[str, Any]] = None, use_browser_fallback: bool = True,
-                        pause: float = 1.0, args: Optional[argparse.Namespace] = None) -> List[Dict[str, Any]]:
-    """Discover jobs, attach + validate HR contacts, score, drop expired/invalid, return best-first."""
+                        pause: float = 1.0, args: Optional[argparse.Namespace] = None,
+                        time_budget: Optional[float] = None, workers: int = 6) -> List[Dict[str, Any]]:
+    """Discover jobs, attach + validate HR contacts, score, drop expired/invalid, return best-first.
+
+    time_budget (seconds): stop reading job detail pages after this long and return what we have
+    (cards still give company + title, so partial results are real leads). None = no limit (CLI)."""
     if args is not None:  # CLI namespace support
         search_query = search_query or args.query
         location = location or args.location
@@ -329,26 +343,46 @@ def run_master_job_army(search_query: Optional[str] = None, headful: bool = Fals
     hr_index = hr_index if hr_index is not None else load_existing_hr_data()
 
     # Scan a few more cards than needed: some are expired or have no company.
+    started = time.monotonic()
+    deadline = (started + float(time_budget)) if time_budget else None
+    interactive = fetch is http_fetch and time_budget  # only swap in the fast fetchers for the real network
+    search_fetch = fast_fetch if interactive else fetch
+    detail_fetch = detail_fetch_quick if interactive else fetch
     want = (limit * 3) if limit else 0
-    jobs = discover_guest(keywords, where, max_pages, fetch=fetch, want=want, pause=pause)
-    if not jobs and use_browser_fallback:
+    jobs = discover_guest(keywords, where, max_pages, fetch=search_fetch, want=want, pause=pause)
+    if not jobs and use_browser_fallback and not (deadline and time.monotonic() > deadline):
         print("[*] Guest API returned nothing - trying the browser fallback.")
         jobs = discover_playwright(keywords, where, max_pages, headful=headful)
     print(f"[+] {len(jobs)} job cards discovered")
 
-    leads: List[Dict[str, Any]] = []
-    stats = {"expired": 0, "invalid": 0}
-    seen_urls = set()
+    unique_jobs, seen_urls = [], set()
     for job in jobs:
         if job["url"] in seen_urls:
             continue
         seen_urls.add(job["url"])
+        unique_jobs.append(job)
+
+    def get_detail(job: Dict[str, str]) -> Dict[str, Any]:
         job_id = job_id_from_url(job["url"])
-        detail: Dict[str, Any] = {}
-        if job_id:
-            detail = parse_posting_detail(fetch(GUEST_POSTING.format(job_id=job_id)))
-            if pause:
-                time.sleep(random.uniform(0.3, pause))
+        if not job_id or (deadline and time.monotonic() > deadline):
+            return {}
+        detail = parse_posting_detail(detail_fetch(GUEST_POSTING.format(job_id=job_id)))
+        if pause and not interactive:
+            time.sleep(random.uniform(0.3, pause))
+        return detail
+
+    if time_budget and len(unique_jobs) > 1:
+        with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool:
+            details = list(pool.map(get_detail, unique_jobs))
+    else:
+        details = [get_detail(j) for j in unique_jobs]
+    skipped = sum(1 for d in details if not d)
+    if deadline and time.monotonic() > deadline:
+        print(f"[*] Time budget of {time_budget:.0f}s reached; {skipped} jobs were kept from their card data.")
+
+    leads: List[Dict[str, Any]] = []
+    stats = {"expired": 0, "invalid": 0}
+    for job, detail in zip(unique_jobs, details):
         if detail.get("expired"):
             stats["expired"] += 1
             continue

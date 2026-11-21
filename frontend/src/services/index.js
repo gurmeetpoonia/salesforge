@@ -22,6 +22,7 @@ export const leadService = {
   import: (csv) => unwrap(api.post("/csv/leads/import", { csv })),
   find: (searchQuery, searchType) =>
     unwrap(api.post("/leads/find", searchType ? { searchQuery, searchType } : { searchQuery })),
+  candidates: (search = "") => unwrap(api.get("/leads/find/candidates", { params: search ? { search } : {} })),
   getFindStatus: (jobId) => unwrap(api.get(`/leads/find/${jobId}`)),
   confirmFind: (jobId, selectedLeads) => unwrap(api.post(`/leads/find/${jobId}/confirm`, { selectedLeads })),
   exportUrl: (filters = {}) => {

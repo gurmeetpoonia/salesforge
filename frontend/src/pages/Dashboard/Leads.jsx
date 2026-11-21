@@ -32,7 +32,10 @@ import {
   BadgeCheck,
 } from "lucide-react";
 import { toast } from "sonner";
+import { pageCache } from "@/utils/pageCache";
 import { useAuth } from "@/context/AuthContext";
+
+const FIND_MAX_WAIT_MS = 120000; // never show "Searching..." for more than 2 minutes
 
 const LEAD_SOURCES = [
   { value: "database_search", label: "Find Leads (auto-discovered)" },
@@ -104,6 +107,8 @@ const Leads = () => {
   const autoDiscover = useRef(false);
   const [findSelected, setFindSelected] = useState([]);
   const findFailCount = useRef(0);
+  const findStartedAt = useRef(0);
+  const discoverBefore = useRef(new Set());
 
   const limit = 20;
 
@@ -122,24 +127,41 @@ const Leads = () => {
     : "bg-teal-50 text-teal-700";
 
   const load = async (p = page, f = filters) => {
-    setLoading(true);
+    const params = {
+      page: p,
+      limit,
+      ...Object.fromEntries(
+        Object.entries(f).filter(
+          ([_, v]) => v !== "" && v !== null
+        )
+      ),
+    };
+    const cacheKey = `leads:${JSON.stringify(params)}`;
+    const cached = pageCache.get(cacheKey);
+
+    if (cached) {
+      // Show the last data instantly and refresh quietly in the background.
+      setItems(cached.items);
+      setTotal(cached.total);
+      setPages(cached.pages);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
 
     try {
-      const params = {
-        page: p,
-        limit,
-        ...Object.fromEntries(
-          Object.entries(f).filter(
-            ([_, v]) => v !== "" && v !== null
-          )
-        ),
+      const r = await leadService.list(params);
+      const fresh = {
+        items: r.items || [],
+        total: r.total || 0,
+        pages: r.pages || 1,
       };
 
-      const r = await leadService.list(params);
-
-      setItems(r.items || []);
-      setTotal(r.total || 0);
-      setPages(r.pages || 1);
+      pageCache.set(cacheKey, fresh);
+      setItems(fresh.items);
+      setTotal(fresh.total);
+      setPages(fresh.pages);
+      setError(null);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -173,11 +195,41 @@ const Leads = () => {
     filters.search,
   ]);
 
-  // Opening Find Leads shows all available leads automatically (no search needed)
-  useEffect(() => {
-    if (showFindLeads && findStatus === "idle" && !findJobId) {
-      startFind(null, "*");
+  // Find Leads candidates are saved in our database: read them (instant), show the last list at once.
+  const loadCandidates = async (search = "") => {
+    const key = `find:candidates:${search}`;
+    const cached = pageCache.get(key);
+    setFindJobId(null); // never keep polling an old scraper job
+    if (cached) {
+      setFindResults(cached.leads || []);
+      setFindInCrm(cached.alreadyInCrm || 0);
+      setFindStatus("done");
+    } else {
+      setFindStatus("running");
     }
+    try {
+      const res = await leadService.candidates(search);
+      pageCache.set(key, res);
+      setFindResults(res.leads || []);
+      setFindInCrm(res.alreadyInCrm || 0);
+      setFindNote("");
+      setFindSelected([]);
+      setFindStatus("done");
+      return res;
+    } catch (err) {
+      setFindStatus("error");
+      toast.error(err.message || "Could not load leads");
+      return null;
+    }
+  };
+
+  // Opening Find Leads: show the saved leads. Only the very first time (nothing saved yet) fill the list once.
+  useEffect(() => {
+    if (!showFindLeads) return;
+    (async () => {
+      const res = await loadCandidates("");
+      if (res && !res.seeded) startFind(null, "*");
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showFindLeads]);
 
@@ -191,6 +243,13 @@ const Leads = () => {
       findJobId
     ) {
       timer = setInterval(async () => {
+        if (Date.now() - findStartedAt.current > FIND_MAX_WAIT_MS) {
+          setFindStatus("error");
+          setFindNote("The search took too long. LinkedIn may be slow right now.");
+          toast.error("Search is taking too long. Try again, or search a company name.");
+          clearInterval(timer);
+          return;
+        }
         try {
           const res = await leadService.getFindStatus(findJobId);
 
@@ -217,7 +276,7 @@ const Leads = () => {
             clearInterval(timer);
           }
         }
-      }, 5000);
+      }, 2500);
     }
 
     return () => clearInterval(timer);
@@ -239,8 +298,9 @@ const Leads = () => {
       setDiscoverJobId(null);
       setDiscoverNote("");
       setDiscoverCount(0);
-      autoDiscover.current = q === "*";
+      autoDiscover.current = false; // discovery runs only when the user clicks "Discover new"
       findFailCount.current = 0;
+      findStartedAt.current = Date.now();
 
       const res = await leadService.find(q);
       setFindJobId(res.jobId);
@@ -262,6 +322,7 @@ const Leads = () => {
       setDiscoverStatus("running");
       setDiscoverNote("");
       setDiscoverCount(0);
+      discoverBefore.current = new Set(findResults.map(leadKey));
       const res = await leadService.find(findQuery.trim() || "*", "discover");
       setDiscoverJobId(res.jobId);
     } catch (err) {
@@ -283,19 +344,30 @@ const Leads = () => {
     let timer;
     if (showFindLeads && discoverStatus === "running" && discoverJobId) {
       let fails = 0;
+      const startedAt = Date.now();
       timer = setInterval(async () => {
+        if (Date.now() - startedAt > FIND_MAX_WAIT_MS * 1.5) {
+          clearInterval(timer);
+          setDiscoverStatus("error");
+          setDiscoverNote("Discovery took too long; try Discover new again in a few minutes.");
+          return;
+        }
         try {
           const res = await leadService.getFindStatus(discoverJobId);
           if (res.status === "done") {
             clearInterval(timer);
-            setFindResults((prev) => {
-              const seen = new Set(prev.map(leadKey));
-              const fresh = (res.leads || [])
-                .filter((l) => !seen.has(leadKey(l)))
-                .map((l) => ({ ...l, __new: true }));
+            // The backend saved what it found; read the list back from the database.
+            try {
+              const list = await leadService.candidates("");
+              pageCache.set("find:candidates:", list);
+              const before = discoverBefore.current;
+              const fresh = (list.leads || []).filter((l) => !before.has(leadKey(l)));
+              setFindResults((list.leads || []).map((l) => ({ ...l, __new: l.__new || !before.has(leadKey(l)) })));
+              setFindInCrm(list.alreadyInCrm || 0);
               setDiscoverCount(fresh.length);
-              return [...prev, ...fresh];
-            });
+            } catch (e) {
+              setDiscoverCount(0);
+            }
             setDiscoverNote(res.note || "");
             setDiscoverStatus("done");
           } else if (res.status === "error") {
@@ -859,7 +931,10 @@ const Leads = () => {
               findStatus === "done"
             ) && (
               <form
-                onSubmit={startFind}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  loadCandidates(findQuery.trim());
+                }}
                 className="flex gap-3 mb-4"
               >
                 <input
@@ -1313,8 +1388,8 @@ const Leads = () => {
         )}
 
         <div className={`rounded-2xl border ${card} overflow-hidden`}>
-          {loading ? (
-            <FullPageSpinner />
+          {loading && items.length === 0 ? (
+            <FullPageSpinner compact />
           ) : items.length === 0 ? (
             <EmptyState
               icon={Target}
@@ -1322,7 +1397,7 @@ const Leads = () => {
               body="Try clearing filters or importing a CSV."
             />
           ) : (
-            <div className="overflow-x-auto">
+            <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-60" : ""}`}>
               <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">
                 <thead className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   <tr>

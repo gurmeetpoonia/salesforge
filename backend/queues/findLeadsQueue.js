@@ -1,6 +1,7 @@
 const { Queue, Worker } = require("bullmq");
 const { bullmqConnection, redisClient } = require("../config/redis");
 const axios = require("axios");
+const { saveCandidates } = require("../services/findLeadCandidateService");
 
 const queueName = "find-leads-queue";
 const SCRAPER_API_URL = (
@@ -9,7 +10,7 @@ const SCRAPER_API_URL = (
   process.env.SCRAPER_API_URL ||
   "http://localhost:8000"
 ).replace(/\/+$/, "");
-const MAX_WAIT_MS = 10 * 60 * 1000; // stop waiting after 10 minutes
+const MAX_WAIT_MS = 3 * 60 * 1000; // stop waiting after 3 minutes (the scraper itself stops at ~40s)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const findLeadsQueue = new Queue(queueName, { connection: bullmqConnection });
@@ -17,7 +18,7 @@ const findLeadsQueue = new Queue(queueName, { connection: bullmqConnection });
 const worker = new Worker(
   queueName,
   async (job) => {
-    const { fastapiJobId } = job.data;
+    const { fastapiJobId, orgId, searchType } = job.data;
     const startedAt = Date.now();
 
     while (true) {
@@ -52,6 +53,12 @@ const worker = new Worker(
           data.note || "",
           { EX: 3600 }
         );
+        try {
+          // Keep every found lead in the database (discovered ones get a "New" badge).
+          await saveCandidates(orgId, leads, { markNew: searchType === "discover" });
+        } catch (saveErr) {
+          console.error("Could not save Find Leads candidates:", saveErr.message);
+        }
         return { status: "done", count: leads.length };
       }
       if (data.status === "error") {

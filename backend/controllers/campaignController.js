@@ -860,14 +860,25 @@ const optimization = asyncHandler(async (req, res) => {
       base.enrolled += g._count._all;
     }
 
+    // Emails sent before attribution metadata existed carry the campaign name as
+    // subject and the enrolled lead's address as recipient, so match those too.
+    const enrolledEmails = (
+      await prisma.sequenceEnrollment.findMany({
+        where: { sequenceId: sequence.id },
+        select: { email: true },
+      })
+    ).map((e) => e.email);
+
     const sentEvents = await prisma.emailEvent.findMany({
       where: {
         orgId: req.orgId,
         type: "SENT",
-        metadata: {
-          path: ["sequenceId"],
-          equals: sequence.id,
-        },
+        OR: [
+          { metadata: { path: ["sequenceId"], equals: sequence.id } },
+          ...(enrolledEmails.length
+            ? [{ subject: campaign.name, recipient: { in: enrolledEmails } }]
+            : []),
+        ],
       },
       select: {
         id: true,
@@ -1034,9 +1045,35 @@ const getEnrolledLeads = asyncHandler(async (req, res) => {
     : [];
   const leadById = new Map(leads.map((l) => [l.id, l]));
 
+  const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
+  const sentEvents = enrolledEmails.length
+    ? await prisma.emailEvent.findMany({
+        where: {
+          orgId: req.orgId,
+          type: "SENT",
+          recipient: { in: enrolledEmails },
+          OR: [
+            { metadata: { path: ["sequenceId"], equals: sequence.id } },
+            { subject: campaign.name },
+          ],
+        },
+        select: { recipient: true, createdAt: true },
+      })
+    : [];
+  const sentByEmail = new Map();
+  for (const ev of sentEvents) {
+    const cur = sentByEmail.get(ev.recipient) || { count: 0, last: null };
+    cur.count += 1;
+    if (!cur.last || ev.createdAt > cur.last) cur.last = ev.createdAt;
+    sentByEmail.set(ev.recipient, cur);
+  }
+
   const result = enrollments.map((enrollment) => {
     const lead = enrollment.leadId ? leadById.get(enrollment.leadId) : null;
+    const sentInfo = sentByEmail.get(enrollment.email);
     return {
+      emailsSent: sentInfo?.count || 0,
+      lastSentAt: sentInfo?.last || null,
       enrollmentId: enrollment.id,
       leadId: enrollment.leadId,
       name: lead?.name || null,

@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import CampaignStudio from "./CampaignStudio";
 import { toast } from "sonner";
+import { pageCache } from "@/utils/pageCache";
 
 const LEAD_STATUS_OPTIONS = [
   { value: "new", label: "New" },
@@ -112,8 +113,8 @@ const CampaignOptimization = ({ optimization, loading, updatedAt, onRefresh }) =
         </div>
       </div>
 
-      {loading ? (
-        <UptoSpinner />
+      {loading && campaigns.length === 0 ? (
+        <UptoSpinner compact />
       ) : campaigns.length === 0 ? (
         <p className="py-6 text-center text-sm text-slate-500">
           No campaigns yet. Create one and its performance will show up here.
@@ -200,8 +201,8 @@ const Campaigns = () => {
   const s = useUptoStyles();
   const { darkMode } = s;
 
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [items, setItems] = useState(() => pageCache.get("campaigns:list") || []);
+  const [loading, setLoading] = useState(() => !pageCache.get("campaigns:list"));
   const [error, setError] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
   const [showStudio, setShowStudio] = useState(false);
@@ -209,12 +210,16 @@ const Campaigns = () => {
   const [tags, setTags] = useState([]);
   const [segments, setSegments] = useState([]);
   const [aiGenerating, setAiGenerating] = useState(false);
-  const [optimization, setOptimization] = useState(null);
+  const [optimization, setOptimization] = useState(() => pageCache.get("campaigns:optimization") || null);
   const [optimizationLoading, setOptimizationLoading] = useState(false);
   const [optimizationUpdatedAt, setOptimizationUpdatedAt] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [leadsByCampaign, setLeadsByCampaign] = useState({});
   const [loadingLeads, setLoadingLeads] = useState(false);
+
+  const optimizationById = new Map(
+    (optimization?.campaigns || []).map((c) => [c.campaignId, c])
+  );
 
   const toLocalDateTimeInput = (value) => {
     if (!value) return "";
@@ -258,6 +263,7 @@ const Campaigns = () => {
     try {
       const res = await campaignService.list({ limit: 100 });
       const campaignList = res?.items || res || [];
+      pageCache.set("campaigns:list", campaignList);
       setItems(campaignList);
       setError(null);
 
@@ -275,6 +281,7 @@ const loadOptimization = async (silent = false) => {
 
   try {
     const result = await campaignService.optimization();
+    pageCache.set("campaigns:optimization", result);
     setOptimization(result);
     setOptimizationUpdatedAt(new Date());
   } catch (e) {
@@ -284,9 +291,9 @@ const loadOptimization = async (silent = false) => {
   }
 };
   useEffect(() => {
-    load();
+    load(!!pageCache.get("campaigns:list"));
     loadMetaData();
-    loadOptimization();
+    loadOptimization(!!pageCache.get("campaigns:optimization"));
 
     const interval = setInterval(() => {
       load(true);
@@ -770,6 +777,15 @@ const loadOptimization = async (silent = false) => {
                             : "No schedule"}
                         </span>
 
+                        {optimizationById.get(c.id) && (
+                          <>
+                            <span>•</span>
+                            <span className="font-medium text-teal-600 dark:text-teal-400">
+                              {optimizationById.get(c.id).sent} sent · {optimizationById.get(c.id).enrolled} enrolled
+                            </span>
+                          </>
+                        )}
+
                         {c.conditions?.status === "scheduled" && !c.active && (
                           <>
                             <span>•</span>
@@ -881,58 +897,72 @@ const loadOptimization = async (silent = false) => {
                     </div>
                   )}
 
-                  {/* Leads Drawer: Ab scheduled campaign ke time par bhi audience list dikhegi */}
+                  {/* Leads drawer */}
                   {expandedId === c.id && (
-                    <div className="mt-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/40 p-4">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-3 flex items-center justify-between">
-                        <span>Campaign Leads</span>
-                        <span className="text-[11px] font-normal text-slate-500">
-                          {c.conditions?.status === "scheduled" && !c.active
-                            ? "Targeted audience leads (Scheduled)"
-                            : "Enrolled delivery status"}
+                    <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-700 dark:bg-slate-800/40">
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                          Campaign leads
+                          {leadsByCampaign[c.id] ? ` · ${leadsByCampaign[c.id].length}` : ""}
                         </span>
-                      </h4>
+                        <span className="text-[11px] text-slate-500">
+                          {c.conditions?.status === "scheduled" && !c.active
+                            ? "Targeted audience (scheduled)"
+                            : "Enrolled · delivery status"}
+                        </span>
+                      </div>
 
-                      {loadingLeads ? (
-                        <div className="py-4">
-                          <UptoSpinner />
-                        </div>
-                      ) : leadsByCampaign[c.id]?.length ? (
-                        <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                          {leadsByCampaign[c.id].map((l) => (
-                            <div
-                              key={l.enrollmentId || l.id}
-                              className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-white dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-semibold text-slate-900 dark:text-white truncate">
-                                  {l.name || "—"}{" "}
-                                  <span className="font-normal text-slate-500">({l.email})</span>
-                                </p>
-                                <p className="text-[11px] text-slate-400 mt-0.5">
-                                  {l.companyName || "No Company"}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-2.5">
+                      {leadsByCampaign[c.id]?.length ? (
+                        <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                          {leadsByCampaign[c.id].map((l) => {
+                            const st = l.enrollmentStatus || "SCHEDULED";
+                            return (
+                              <div
+                                key={l.enrollmentId || l.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/70 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate font-semibold text-slate-900 dark:text-white">
+                                    {l.name || "—"}
+                                    <span className="ml-1 font-normal text-slate-500">({l.email})</span>
+                                  </p>
+                                  <p className="mt-0.5 text-[11px] text-slate-400">
+                                    {l.companyName || "No company"}
+                                    {l.emailsSent > 0 && l.lastSentAt
+                                      ? ` · ${l.emailsSent} email${l.emailsSent > 1 ? "s" : ""} sent, last ${new Date(
+                                          l.lastSentAt
+                                        ).toLocaleString(undefined, {
+                                          month: "short",
+                                          day: "numeric",
+                                          hour: "2-digit",
+                                          minute: "2-digit",
+                                        })}`
+                                      : st === "COMPLETED" || st === "ACTIVE"
+                                      ? " · no email recorded yet"
+                                      : ""}
+                                  </p>
+                                </div>
                                 <UptoBadge
                                   tone={
-                                    (l.enrollmentStatus || "SCHEDULED") === "COMPLETED"
+                                    st === "COMPLETED"
                                       ? "success"
-                                      : (l.enrollmentStatus || "SCHEDULED") === "FAILED"
+                                      : st === "FAILED" || st === "BOUNCED"
                                       ? "danger"
-                                      : (l.enrollmentStatus || "SCHEDULED") === "SCHEDULED"
+                                      : st === "SCHEDULED"
                                       ? "info"
                                       : "default"
                                   }
                                 >
-                                  {l.enrollmentStatus || "SCHEDULED"}
+                                  {st}
                                 </UptoBadge>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
+                      ) : loadingLeads ? (
+                        <UptoSpinner compact label="Loading leads..." />
                       ) : (
-                        <p className="text-xs text-slate-500">No leads found for this campaign.</p>
+                        <p className="py-2 text-xs text-slate-500">No leads found for this campaign.</p>
                       )}
                     </div>
                   )}

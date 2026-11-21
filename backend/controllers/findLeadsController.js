@@ -6,6 +6,7 @@ const { prisma } = require("../config/postgres");
 const { recordActivity } = require("../services/leadActivityService");
 const { enrollLeadInActiveCampaigns } = require("../services/campaignAutomationService");
 const { tagNamesFor, tagLead } = require("../services/autoTagService");
+const { listCandidates, markAdded } = require("../services/findLeadCandidateService");
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
 const { AppError } = require("../middleware/errorHandler");
@@ -106,9 +107,17 @@ const findLeads = asyncHandler(async (req, res) => {
 
   const job = await findLeadsQueue.add("poll-fastapi", {
     fastapiJobId,
+    orgId: req.orgId,
+    searchType,
   });
 
   return response.success(res, { jobId: job.id });
+});
+
+// 1b. GET /api/leads/find/candidates?search=  (instant: read from the database, no scraper)
+const getCandidates = asyncHandler(async (req, res) => {
+  const result = await listCandidates(req.orgId, { search: req.query.search });
+  return response.success(res, result);
 });
 
 // 2. GET /api/leads/find/:jobId
@@ -351,10 +360,20 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
     }
   }
 
+  try {
+    await markAdded(
+      req.orgId,
+      results.created.map((l) => l.email)
+    );
+  } catch (markErr) {
+    console.error("Could not mark Find Leads candidates as added:", markErr.message);
+  }
+
   return response.success(res, results);
 });
 
 module.exports = {
+  getCandidates,
   findLeads,
   getFindLeadsStatus,
   confirmFindLeads,

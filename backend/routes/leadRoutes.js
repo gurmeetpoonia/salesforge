@@ -20,6 +20,7 @@ router.get("/", validate(leadQuerySchema, "query"), ctrl.getLeads);
 
 // Find Leads Routes
 router.post("/find", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.findLeads);
+router.get("/find/candidates", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.getCandidates);
 router.get("/find/:jobId", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.getFindLeadsStatus);
 router.post("/find/:jobId/confirm", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.confirmFindLeads);
 
