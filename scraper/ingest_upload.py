@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import pandas as pd
 
 from intelligent_filter import evaluate, filter_enabled
-from lead_validation import is_blank, validate_email, validate_phone
+from lead_validation import is_blank, lead_confidence, validate_email, validate_phone
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
@@ -250,4 +250,8 @@ def run_ingest(filename: str, data: bytes, progress: Optional[Callable[[Dict[str
         if progress:
             progress({"processed": done, "total": stats["total"]})
 
+    for r in rows:  # how sure we are, shown next to every row
+        r["confidence"], r["confidence_reason"] = (
+            lead_confidence({"HR EMAIL": r["email"], "HR NAME": r["name"] if "name" in cols else "", "HR PHONE": r["phone"]})
+            if r["status"] in ("qualified", "phone_only") else ("none", "; ".join(r["reasons"]) or "Not usable"))
     return {"summary": stats, "rows": rows, "warnings": warnings, "columns": cols}

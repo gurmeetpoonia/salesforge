@@ -1,4 +1,7 @@
 
+import FollowUpBanner from "@/components/leads/FollowUpBanner";
+import ConfidenceBadge from "@/components/leads/ConfidenceBadge";
+import { downloadCsv } from "@/utils/csvDownload";
 import React, { useEffect, useState, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import { leadService, tagService, savedSearchService } from "@/services";
@@ -459,24 +462,12 @@ const Leads = () => {
     );
   };
 
-  const downloadPhoneFollowUp = (rows) => {
-    const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const head = ["Company", "Job Title", "HR Name", "HR Phone", "Reason", "Job URL"];
-    const lines = rows.map((l) =>
-      [l["COMPANY"], l["JOB TITLE"], l["HR NAME"], l["HR PHONE"], l["SELECTION_REASON"], l["JOB URL"]]
-        .map(esc)
-        .join(",")
+  const downloadPhoneFollowUp = (rows) =>
+    downloadCsv(
+      "phone-only-followup-leads.csv",
+      ["Company", "Job Title", "HR Name", "HR Phone", "Reason", "Job URL"],
+      rows.map((l) => [l["COMPANY"], l["JOB TITLE"], l["HR NAME"], l["HR PHONE"], l["SELECTION_REASON"], l["JOB URL"]])
     );
-    const blob = new Blob([[head.map(esc).join(","), ...lines].join("\n")], {
-      type: "text/csv;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "phone-only-followup-leads.csv";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
 
   // Validate contacts before allowing CRM selection
   const canSelectFindLead = (lead) => {
@@ -989,7 +980,7 @@ const Leads = () => {
                         <th className="py-3 px-4">HR Name</th>
                         <th className="py-3 px-4">Job Title</th>
                         <th className="py-3 px-4">Score</th>
-                        <th className="py-3 px-4">Contact Status</th>
+                        <th className="py-3 px-4">Confidence</th>
                       </tr>
                     </thead>
 
@@ -1028,7 +1019,7 @@ const Leads = () => {
                                   <div className="mt-1.5 flex flex-wrap gap-2">
                                     {findEmail(l) ? (
                                       <span
-                                        title={emailState(l)?.text}
+                                        title={`${emailState(l)?.text || ""}${l["EMAIL KIND"] === "hr_mailbox" ? " · HR mailbox (not a named person)" : l["EMAIL KIND"] === "personal" ? " · personal email" : ""}`}
                                         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${toneCls(emailState(l)?.tone)}`}
                                       >
                                         <Mail className="h-3 w-3" />
@@ -1090,23 +1081,13 @@ const Leads = () => {
                             </td>
 
                             <td className="py-3 px-4">
-                              {(() => {
-                                const es = emailState(l);
-                                const label = canSelect
-                                  ? es?.tone === "good" ? "Verified" : "Ready"
-                                  : isPhoneOnlyFindLead(l) ? "Phone only" : "Review required";
-                                const tone = canSelect
-                                  ? es?.tone === "good" ? "good" : "warn"
-                                  : isPhoneOnlyFindLead(l) ? "warn" : "bad";
-                                return (
-                                  <span
-                                    title={l["SELECTION_REASON"] || ""}
-                                    className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${toneCls(tone)}`}
-                                  >
-                                    {label}
-                                  </span>
-                                );
-                              })()}
+                              <ConfidenceBadge
+                                level={
+                                  l["CONFIDENCE"] ||
+                                  (canSelect ? "medium" : isPhoneOnlyFindLead(l) ? "low" : "none")
+                                }
+                                reason={l["CONFIDENCE_REASON"] || l["SELECTION_REASON"]}
+                              />
                             </td>
                           </tr>
                         );
@@ -1115,25 +1096,11 @@ const Leads = () => {
                   </table>
                 </div>
 
-                {findResults.filter(isPhoneOnlyFindLead).length > 0 && (
-                  <div className="rounded-xl border border-sky-300 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-800 dark:bg-sky-950/30 dark:text-sky-200">
-                    <div className="flex items-center justify-between gap-3">
-                      <p>
-                        {findResults.filter(isPhoneOnlyFindLead).length} phone-only
-                        lead(s): valid mobile but no email, so they are not saved
-                        to the CRM. Keep them for follow-up calls.
-                      </p>
-                      <Button
-                        onClick={() =>
-                          downloadPhoneFollowUp(findResults.filter(isPhoneOnlyFindLead))
-                        }
-                        className="bg-sky-600 text-white hover:bg-sky-700"
-                      >
-                        Download follow-up list
-                      </Button>
-                    </div>
-                  </div>
-                )}
+                <FollowUpBanner
+                  darkMode={darkMode}
+                  count={findResults.filter(isPhoneOnlyFindLead).length}
+                  onDownload={() => downloadPhoneFollowUp(findResults.filter(isPhoneOnlyFindLead))}
+                />
                   </>
                 )}
               </div>

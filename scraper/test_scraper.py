@@ -499,5 +499,18 @@ check("crawler: companies are crawled in parallel (several threads used)", len(s
 out_b, st_b = cd2.discover(many, 12, slow_fetch, pause=0, workers=1, time_budget=0.0001)
 check("crawler: time budget stops the run and reports companies not reached", st_b["not_reached"] > 0 and st_b["discovered"] < 12)
 
+# ---- Confidence ----------------------------------------------------------------
+check("confidence: personal email + name = high", lv.lead_confidence({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Meera Rao"})[0] == "high")
+check("confidence: personal email, no name = medium", lv.lead_confidence({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Not Disclosed"})[0] == "medium")
+check("confidence: matched by company only is capped at medium", lv.lead_confidence({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Meera Rao", "HR MATCH": "company"})[0] == "medium")
+check("confidence: shared mailbox with a valid mobile = low; nothing = none", lv.lead_confidence({"HR EMAIL": "support@a.com", "HR PHONE": "9876501234"})[0] == "low" and lv.lead_confidence({"HR EMAIL": "Not Disclosed"})[0] == "none")
+os.environ["ACCEPT_HR_MAILBOX"] = "1"
+check("confidence: HR mailbox = medium only when the switch is on", lv.lead_confidence({"HR EMAIL": "careers@a.com"})[0] == "medium")
+os.environ["ACCEPT_HR_MAILBOX"] = "0"
+check("confidence: HR mailbox with the switch off is not usable", lv.lead_confidence({"HR EMAIL": "careers@a.com"})[0] == "none")
+_r = iu.run_ingest("l.csv", b"Name,Email,Mobile\nAsha Rao,asha.rao@acmetech.in,\nNo Mail,,9876501234\nTemp,temp@mailinator.com,\n")
+_c = {x["name"]: x["confidence"] for x in _r["rows"]}
+check("ingest rows carry a confidence", _c["Asha Rao"] == "high" and _c["No Mail"] == "low" and _c["Temp"] == "none")
+
 print(f"\nRESULT: {passed}/{total} passed; {total - passed} failed")
 sys.exit(0 if passed == total else 1)

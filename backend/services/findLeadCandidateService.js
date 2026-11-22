@@ -83,6 +83,11 @@ const listCandidates = async (orgId, { search = "" } = {}) => {
     );
   }
 
+  // Best first: high / medium confidence (an email we can use), then phone-only, then the rest; score breaks ties.
+  const RANK = { high: 0, medium: 1, low: 2, none: 3 };
+  const rank = (r) => RANK[r.data?.CONFIDENCE] ?? (r.email ? 1 : 2);
+  visible = [...visible].sort((a, b) => rank(a) - rank(b) || (b.score || 0) - (a.score || 0) || a.id - b.id);
+
   const now = Date.now();
   const leads = visible.map((r) => ({
     ...r.data,

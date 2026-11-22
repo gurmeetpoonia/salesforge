@@ -114,6 +114,31 @@ def verification_label(email: str, email_status: str, matched_hr: bool) -> str:
     return NOT_DISCLOSED
 
 
+def lead_confidence(lead: Dict) -> tuple:
+    """How sure we are that this lead can be reached: ("high" | "medium" | "low" | "none", reason).
+    high   = valid personal email AND a named HR contact
+    medium = valid personal email without a name, or a published HR mailbox (hr@, careers@)
+    low    = no usable email, but a valid mobile (follow-up call list)
+    none   = nothing usable
+    A contact matched only by company name (not this exact job) is capped at medium."""
+    email_status = validate_email(lead.get("HR EMAIL"))
+    kind = email_kind(lead.get("HR EMAIL")) if email_status == "Valid" else ""
+    named = not is_blank(lead.get("HR NAME"))
+    phone_ok = validate_phone(lead.get("HR PHONE"))[0] == "Valid"
+    if kind == "personal" and named:
+        level, why = "high", "Personal email and a named HR contact"
+        if lead.get("HR MATCH") == "company":
+            level, why = "medium", "Personal email and named HR contact, matched by company only"
+        return level, why
+    if kind == "personal":
+        return "medium", "Personal email, HR name not known"
+    if kind == "hr_mailbox":
+        return "medium", "Published HR mailbox (hr@ / careers@), not a named person"
+    if phone_ok:
+        return "low", "Valid mobile only: usable for follow-up calls, not for the CRM"
+    return "none", "No usable email or mobile"
+
+
 def score_lead(lead: Dict) -> int:
     """0-100. Contact quality dominates: a lead nobody can reach is not a good lead."""
     score = 0
