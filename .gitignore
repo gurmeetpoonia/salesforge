@@ -38,19 +38,20 @@ __pycache__/
 *.log
 
 
-scraper/output/
-tools/leadscore-termux/data/*.db
-tools/leadscore-termux/data/*.log
-
-*.patch
-pilot_worksheet.xlsx
-pr1_hr.xlsx
-pilot_phone_followup.csv
-
-# local files
+# Local pilot files and patches (contain contact data / not part of the app)
 pilot_*.xlsx
+pilot_phone_followup.csv
 *.backup.xlsx
 *.patch
-*.diff
-pilot_phone_followup.csv
+tools/leadscore-termux/data/*
+!tools/leadscore-termux/data/.keep
+
+pr1_hr.xlsx
+compose-local.diff
 scraper/output/
+scraper/leads_with_hr.xlsx
+
+pr1_hr.xlsx
+compose-local.diff
+scraper/output/
+scraper/leads_with_hr.xlsx
