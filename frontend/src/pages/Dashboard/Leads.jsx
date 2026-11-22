@@ -51,6 +51,16 @@ const ORIGIN_STYLE = {
   web: "bg-teal-50 text-teal-700 border-teal-200 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800",
   other: "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
 };
+// "All Sources" filter: the same groups as the Source badge in the list.
+const ORIGIN_FILTERS = [
+  { value: "origin:excel", label: "Excel / CSV" },
+  { value: "origin:linkedin", label: "LinkedIn scraper" },
+  { value: "origin:apollo", label: "Apollo" },
+  { value: "origin:website", label: "Company website" },
+  { value: "origin:osm", label: "OpenStreetMap" },
+  { value: "database_search", label: "All web-scraper leads" },
+  { value: "origin:manual", label: "Manual" },
+];
 const originOf = (lead) => {
   const tag = (lead.tags || []).map((t) => t.tag?.name || t.name || "").find((n) => /^Source:/i.test(n));
   const raw = (tag ? tag.replace(/^Source:\s*/i, "") : "").toLowerCase();
@@ -1350,9 +1360,14 @@ const Leads = () => {
                     className={`rounded-xl border px-3 py-2 text-sm w-full ${inputBg}`}
                   >
                     <option value="">All Sources</option>
-                    {LEAD_SOURCES.map((o) => (
+                    {ORIGIN_FILTERS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
+                    {filters.source && !ORIGIN_FILTERS.some((o) => o.value === filters.source) && (
+                      <option value={filters.source}>
+                        {LEAD_SOURCES.find((o) => o.value === filters.source)?.label || filters.source}
+                      </option>
+                    )}
                   </select>
 
                   <select
