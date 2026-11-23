@@ -94,10 +94,10 @@ def search_hr_file(query: str, search_type: str, limit) -> list:
     import pandas as pd
 
     if not os.path.exists(HR_EXCEL_FILE):
-        raise FileNotFoundError(
-            "HR data file not found on the scraper service. Put leads_with_hr.xlsx next to main.py "
-            "or set HR_EXCEL_PATH."
-        )
+        # Not an error: a fresh checkout has no HR data file (it holds real contacts and is not in git).
+        # Live discovery and Upload CSV / Excel work without it.
+        print(f"[-] HR data file not found: {HR_EXCEL_FILE} (continuing without it)")
+        return []
     df = pd.read_excel(HR_EXCEL_FILE)
     column = {"name": "HR Name", "email": "HR Email", "company": "Company"}[search_type]
     q = query.strip().lower()
@@ -211,6 +211,10 @@ def _finish(results: list, note: str, req: ScrapeRequest, limit: int = 0):
     return results, " ".join(notes)
 
 
+NO_HR_FILE_NOTE = ("No HR data file on this machine, so there is nothing saved to show yet. "
+                    "Click \"Discover new\" to find leads from the internet, or use Upload CSV / Excel.")
+
+
 def smart_search(req: ScrapeRequest):
     """Return (results, note). `note` explains an empty/filtered result so the UI never just says "0 leads"."""
     stype = req.search_type or "all"
@@ -220,7 +224,8 @@ def smart_search(req: ScrapeRequest):
         return _finish(found, note, req, limit=1000)
     if query in ("*", "all"):  # list every lead we have (HR data), screened by the intelligent tool
         results = search_hr_file("", "company", 1000)
-        return _finish(results, "" if results else "No leads available yet in the HR data.", req, limit=1000)
+        empty = NO_HR_FILE_NOTE if not os.path.exists(HR_EXCEL_FILE) else "No leads available yet in the HR data."
+        return _finish(results, "" if results else empty, req, limit=1000)
     if stype in ("name", "email", "company"):
         results = search_hr_file(query, stype, 1000)
         note = "" if results else f"No HR record in our HR data matches this {stype}: '{query}'."
