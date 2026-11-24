@@ -91,10 +91,26 @@ DISPOSABLE_DOMAINS: Set[str] = {
 }
 
 ROLE_BASED_PREFIXES: Set[str] = {
-    "info", "support", "help", "sales", "contact", "jobs", "careers",
-    "recruitment", "recruiting", "hr", "admin", "billing", "press",
-    "media", "team", "office", "general", "inquiries", "marketing",
-    "feedback", "no-reply", "noreply", "postmaster", "webmaster"
+    # General company mailboxes
+    "info", "information", "contact", "hello", "general",
+    "office", "admin", "mail", "team", "enquiry", "enquiries",
+    "inquiry", "inquiries", "reception",
+
+    # Customer support and care
+    "support", "help", "helpdesk", "service", "services",
+    "care", "customercare", "wecare", "customer-care",
+
+    # HR and recruitment
+    "hr", "humanresources", "careers", "career", "jobs", "job",
+    "recruitment", "recruiting", "recruiter", "talent", "hiring",
+
+    # Business departments
+    "sales", "marketing", "billing", "accounts", "finance",
+    "press", "media", "partners", "partnerships",
+
+    # Automated or administrative mailboxes
+    "feedback", "noreply", "no-reply", "postmaster",
+    "webmaster", "infodesk", "desk", "apply"
 }
 
 # ==============================================================================
@@ -626,10 +642,15 @@ class EmailValidator:
             return False, "Invalid email format.", False, False, cleaned
 
         is_disp = domain in DISPOSABLE_DOMAINS
-        clean_local = re.sub(r"[._-]", "", local_part)
-        is_role = clean_local in ROLE_BASED_PREFIXES or any(
-            local_part.startswith(p) for p in ["info", "support", "careers", "jobs", "sales", "contact", "hr", "recruitment"]
-        )
+
+        clean_local = re.sub(r"[._-]", "", local_part.lower())
+
+        normalized_role_prefixes = {
+            re.sub(r"[._-]", "", prefix.lower())
+            for prefix in ROLE_BASED_PREFIXES
+        }
+
+        is_role = clean_local in normalized_role_prefixes
 
         if not check_dns:
             return True, "DNS verification unavailable.", is_role, is_disp, cleaned
@@ -693,6 +714,24 @@ class PhoneValidator:
         """
         Returns: (is_valid, status_msg, normalized_international_format, country_name)
         """
+        # Try optional phonenumbers library if user installed it in Termux
+                       # Reject known dummy and placeholder numbers before using any validator
+        cleaned_digits = re.sub(r"\D", "", str(raw_phone or ""))
+
+        national_tail = cleaned_digits
+        if national_tail.startswith("0091") and len(national_tail) == 14:
+            national_tail = national_tail[4:]
+        elif national_tail.startswith("91") and len(national_tail) == 12:
+            national_tail = national_tail[2:]
+        elif national_tail.startswith("0") and len(national_tail) == 11:
+            national_tail = national_tail[1:]
+
+        if national_tail in DUMMY_PHONE_NUMBERS or national_tail == "6000000000":
+            return False, "Rejected: Dummy or placeholder number", "", ""
+
+        if len(national_tail) == 10 and len(set(national_tail)) == 1:
+            return False, "Rejected: Repeated dummy digits", "", ""
+
         # Try optional phonenumbers library if user installed it in Termux
         try:
             import phonenumbers
@@ -1058,14 +1097,24 @@ def score_lead(lead_dict: Dict[str, Any]) -> Tuple[float, Dict[str, float], str,
                                 'hr_public_association','data_completeness')}
     reasons={}
     if lead_dict.get('email_valid') and not lead_dict.get('is_disposable'):
-        breakdown['contact_email']=0.18 if not lead_dict.get('is_role_based') else 0.10
-        reasons['contact_email']=f" +{breakdown['contact_email']:.2f}: supplied email passed the available technical checks. Role-based addresses receive reduced points. This does not verify mailbox existence or deliverability."
+        if lead_dict.get('is_role_based'):
+            breakdown['contact_email'] = 0.0
+            reasons['contact_email'] = " +0.00: generic or role-based mailbox; excluded from CRM contact scoring."
+        else:
+            breakdown['contact_email'] = 0.18
+            reasons['contact_email'] = " +0.18: supplied personal email passed the available technical checks."
     elif lead_dict.get('email'):
-        reasons['contact_email']=' +0.00: email supplied but technical status is '+str(lead_dict.get('email_status') or 'not verified')+'. It earns no score points.'
-    else: reasons['contact_email']=' +0.00: no email supplied.'
+        reasons['contact_email'] = (
+            ' +0.00: email supplied but technical status is '
+            + str(lead_dict.get('email_status') or 'not verified')
+            + '. It earns no score points.'
+        )
+    else:
+        reasons['contact_email'] = ' +0.00: no email supplied.'
+
     if lead_dict.get('phone_valid'):
         breakdown['contact_phone']=0.12
-        reasons['contact_phone']=' +0.08: phone passed number-format validation. This does not prove the line is active.'
+        reasons['contact_phone']=' +0.12: phone passed number-format validation. This does not prove the line is active.'
     elif lead_dict.get('phone'):
         reasons['contact_phone']=' +0.00: phone supplied but format validation status is '+str(lead_dict.get('phone_status') or 'not verified')+'. It earns no score points.'
     else: reasons['contact_phone']=' +0.00: no phone supplied.'
@@ -1154,26 +1203,38 @@ def conflicting_contacts(a: Dict[str, Any], b: Dict[str, Any]) -> bool:
 
 
 def classify_lead(item: Dict[str, Any]) -> Tuple[str, str]:
-    """Return (class, reason): 'Ready', 'Needs review' or 'Rejected'.
-
-    Rejected: no usable contact (nothing supplied, or every supplied value is invalid / disposable).
-    Ready: a verified-quality contact (email with MX found and not role-based, or a valid mobile/international
-    phone) and the basic details present.  Needs review: usable but unverified or incomplete.
+    """Classify leads. Ready requires a verified personal email.
+    Phone-only and generic-mailbox leads remain available for follow-up.
     """
     email = (item.get("email") or "").strip()
     phone = (item.get("phone") or "").strip()
+
     if not email and not phone:
         return "Rejected", "Both email and phone are missing"
-    email_ok = bool(email) and bool(item.get("email_valid")) and not item.get("is_disposable")
+
+    email_ok = (
+        bool(email)
+        and bool(item.get("email_valid"))
+        and not item.get("is_disposable")
+    )
     phone_ok = bool(phone) and bool(item.get("phone_valid"))
+
     if not email_ok and not phone_ok:
         if not email:
             e_part = "No email"
         elif item.get("is_disposable"):
             e_part = "Email is a disposable address"
         else:
-            e_part = "Email not usable (" + str(item.get("email_status") or "invalid").rstrip(".") + ")"
-        p_part = "no phone" if not phone else "phone not usable (" + str(item.get("phone_status") or "invalid").rstrip(".") + ")"
+            e_part = "Email not usable (" + str(
+                item.get("email_status") or "invalid"
+            ).rstrip(".") + ")"
+
+        p_part = (
+            "no phone" if not phone
+            else "phone not usable (" + str(
+                item.get("phone_status") or "invalid"
+            ).rstrip(".") + ")"
+        )
         return "Rejected", f"{e_part}; {p_part}"
 
     email_status = str(item.get("email_status") or "")
@@ -1260,14 +1321,23 @@ def lead_is_expired(expiry: datetime, has_time: bool, now: Optional[datetime] = 
 # v1.6.0: choose leads by contact type (captain's five results)
 # ------------------------------------------------------------------------------
 SELECT_MODES = ("any", "email", "mobile", "both")
-SELECT_LABELS = {"any": "Valid mobile or email", "email": "Valid email", "mobile": "Valid mobile number",
+SELECT_LABELS = {"any": "Valid personal email (CRM)", "email": "Valid email", "mobile": "Valid mobile number",
                  "both": "Valid email and valid mobile"}
 
-
 def selection_flags(item: Dict[str, Any]) -> Tuple[bool, bool]:
-    """(has valid email, has valid mobile). A landline does not count as a mobile number."""
-    email_ok = bool(item.get("email_valid")) and not item.get("is_disposable") and bool((item.get("email") or "").strip())
-    mobile_ok = bool(item.get("phone_valid")) and "landline" not in str(item.get("phone_status") or "").lower()
+    """Only valid personal emails qualify for CRM selection."""
+    email_ok = (
+        bool(item.get("email_valid"))
+        and not item.get("is_disposable")
+        and not item.get("is_role_based")
+        and bool((item.get("email") or "").strip())
+    )
+
+    mobile_ok = (
+        bool(item.get("phone_valid"))
+        and "landline" not in str(item.get("phone_status") or "").lower()
+    )
+
     return email_ok, mobile_ok
 
 
@@ -1295,38 +1365,63 @@ def _no_mobile_phrase(item: Dict[str, Any]) -> str:
     return "phone not valid (" + str(item.get("phone_status") or "invalid").rstrip(".") + ")"
 
 
+
 def selection_result(item: Dict[str, Any], mode: str = "any") -> Tuple[bool, str]:
-    """(selected, reason) for one lead under a selection mode: any | email | mobile | both."""
+    """Return whether a lead is selected for the requested mode."""
     mode = mode if mode in SELECT_MODES else "any"
     label = SELECT_LABELS[mode]
     cls = item.get("lead_class")
+
     if cls == "Expired":
         return False, f"Not selected: lead expired ({item.get('expiry_date') or 'end date passed'})"
+
     if cls == "Duplicate" or item.get("is_duplicate"):
         return False, "Not selected: duplicate lead"
+
     if item.get("qualification_status") != "qualified":
-        return False, "Not selected: " + str(item.get("class_reason") or item.get("rejection_reason") or "no usable contact")
+        return False, "Not selected: " + str(
+            item.get("class_reason") or item.get("rejection_reason") or "no usable contact"
+        )
+
     email_ok, mobile_ok = selection_flags(item)
     mobile_text = f"valid mobile {item.get('phone_e164') or item.get('phone')}"
+
     if mode == "any":
-        ok = email_ok or mobile_ok
-        have = [x for x in ((_email_phrase(item) if email_ok else ""), (mobile_text if mobile_ok else "")) if x]
-        missing = [x for x in ((_no_email_phrase(item) if not email_ok else ""), (_no_mobile_phrase(item) if not mobile_ok else "")) if x]
+        # CRM selection requires a valid personal email.
+        ok = email_ok
+        have = [_email_phrase(item)] if email_ok else []
+        missing = [] if email_ok else [_no_email_phrase(item)]
+
     elif mode == "email":
         ok = email_ok
         have = [_email_phrase(item)] if email_ok else []
         missing = [] if email_ok else [_no_email_phrase(item)]
+
     elif mode == "mobile":
+        # Keep phone-only leads available for follow-up.
         ok = mobile_ok
         have = [mobile_text] if mobile_ok else []
         missing = [] if mobile_ok else [_no_mobile_phrase(item)]
+
     else:
         ok = email_ok and mobile_ok
-        have = [x for x in ((_email_phrase(item) if email_ok else ""), (mobile_text if mobile_ok else "")) if x]
-        missing = [x for x in ((_no_email_phrase(item) if not email_ok else ""), (_no_mobile_phrase(item) if not mobile_ok else "")) if x]
+        have = [
+            x for x in (
+                _email_phrase(item) if email_ok else "",
+                mobile_text if mobile_ok else ""
+            ) if x
+        ]
+        missing = [
+            x for x in (
+                _no_email_phrase(item) if not email_ok else "",
+                _no_mobile_phrase(item) if not mobile_ok else ""
+            ) if x
+        ]
+
     if ok:
         extra = ("; also: " + "; ".join(missing)) if (missing and mode == "any") else ""
         return True, f"Selected ({label}): " + " and ".join(have) + extra
+
     return False, f"Not selected ({label}): " + "; ".join(missing)
 
 
