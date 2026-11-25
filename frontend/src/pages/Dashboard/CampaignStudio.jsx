@@ -51,6 +51,7 @@ export default function CampaignStudio({ onClose, onSaved }) {
   const [tagId, setTagId] = useState("");
   const [segmentId, setSegmentId] = useState("");
   const [tags, setTags] = useState([]);
+  const [tagsError, setTagsError] = useState("");
   const [segments, setSegments] = useState([]);
 
   // Inline tag creation state
@@ -65,6 +66,7 @@ export default function CampaignStudio({ onClose, onSaved }) {
   const [prompt, setPrompt] = useState("");
   const [variants, setVariants] = useState([]);
   const [selectedVariant, setSelectedVariant] = useState("");
+  const [usedFallbackDrafts, setUsedFallbackDrafts] = useState(false);
   const [copyBusy, setCopyBusy] = useState(false);
   const [count, setCount] = useState(null);
   const [sample, setSample] = useState([]);
@@ -76,19 +78,41 @@ export default function CampaignStudio({ onClose, onSaved }) {
   const [editBody, setEditBody] = useState("");
 
   useEffect(() => {
-    Promise.all([
-      tagService.list().catch(() => []),
-      savedSearchService.list({ resource: "leads" }).catch(() => []),
-    ]).then(([a, b]) => {
-      const loadedTags = Array.isArray(a) ? a : a?.tags || a?.items || a?.data || [];
-      setTags(loadedTags);
-      if (loadedTags.length > 0 && !tagId) {
-        setTagId(String(loadedTags[0].id));
-      }
-      setSegments(
-        Array.isArray(b) ? b : b?.items || b?.savedSearches || b?.data || []
-      );
-    });
+    let active = true;
+
+    tagService
+      .list()
+      .then((a) => {
+        if (!active) return;
+        const loadedTags = Array.isArray(a)
+          ? a
+          : a?.tags || a?.items || a?.data || [];
+        setTags(loadedTags);
+        setTagsError("");
+        if (loadedTags.length > 0 && !tagId) {
+          setTagId(String(loadedTags[0].id));
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        const msg = err?.message || "Failed to load tags.";
+        setTagsError(msg);
+        toast.error(`Could not load tags: ${msg}`);
+      });
+
+    savedSearchService
+      .list({ resource: "leads" })
+      .then((b) => {
+        if (!active) return;
+        setSegments(
+          Array.isArray(b) ? b : b?.items || b?.savedSearches || b?.data || []
+        );
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -110,6 +134,8 @@ export default function CampaignStudio({ onClose, onSaved }) {
     if (existing) {
       setTagId(String(existing.id));
       setNewTagName("");
+      setCount(null);
+      setSample([]);
       toast.info(`Tag "${existing.name}" already exists and is now selected.`);
       return;
     }
@@ -122,6 +148,7 @@ export default function CampaignStudio({ onClose, onSaved }) {
         throw new Error("Tag created without an ID.");
       }
       setTags((prev) => [...prev, created]);
+      setTagsError("");
       setTagId(String(created.id));
       setNewTagName("");
       setCount(null);
@@ -234,7 +261,8 @@ export default function CampaignStudio({ onClose, onSaved }) {
       }
       setVariants(data.variants);
       setSelectedVariant(data.variants[0]?.id ?? "");
-      toast.success("Drafts generated. Review them before scheduling.");
+      setUsedFallbackDrafts(false);
+      toast.success("AI drafts generated. Review them before scheduling.");
     } catch (e) {
       console.warn("AI generation delayed or timed out:", e);
       const fallbackDrafts = [
@@ -257,7 +285,10 @@ export default function CampaignStudio({ onClose, onSaved }) {
       ];
       setVariants(fallbackDrafts);
       setSelectedVariant(fallbackDrafts[0].id);
-      toast.info("Standard campaign drafts created for your review.");
+      setUsedFallbackDrafts(true);
+      toast.warning(
+        "AI draft service is unavailable right now — loaded standard fallback templates instead. You can edit them below."
+      );
     } finally {
       setCopyBusy(false);
     }
@@ -328,7 +359,7 @@ export default function CampaignStudio({ onClose, onSaved }) {
     if (!variants || variants.length === 0) {
       setStep(1);
       return toast.error(
-        "Please generate AI email drafts in Step 2 before saving the campaign."
+        "Please generate email drafts in Step 2 before saving the campaign."
       );
     }
 
@@ -353,7 +384,9 @@ export default function CampaignStudio({ onClose, onSaved }) {
           "Email tone: " + tone + ".",
           valueProp.trim() ? "Value proposition: " + valueProp.trim() + "." : "",
           prompt.trim() ? "Campaign owner direction: " + prompt.trim() + "." : "",
-          "Automated outreach campaign via Gemini AI.",
+          usedFallbackDrafts
+            ? "Outreach campaign using fallback email templates."
+            : "Automated outreach campaign via Gemini AI.",
         ]
           .filter(Boolean)
           .join(" "),
@@ -371,9 +404,9 @@ export default function CampaignStudio({ onClose, onSaved }) {
         ],
       });
       toast.success(
-        "Campaign scheduled for " +
-          count +
-          " matching leads. Gemini will personalize each email at send time."
+        usedFallbackDrafts
+          ? `Campaign scheduled for ${count} matching leads using fallback template.`
+          : `Campaign scheduled for ${count} matching leads. Gemini will personalize each email at send time.`
       );
       onSaved?.();
       onClose?.();
@@ -540,6 +573,11 @@ export default function CampaignStudio({ onClose, onSaved }) {
                                 </option>
                               ))}
                             </select>
+                            {tagsError && (
+                              <p className="mt-1 text-[11px] font-medium text-rose-500">
+                                Could not load existing tags: {tagsError}
+                              </p>
+                            )}
                           </div>
 
                           {/* Inline Tag Creation */}
@@ -798,6 +836,12 @@ export default function CampaignStudio({ onClose, onSaved }) {
                     </UptoButton>
                   </div>
 
+                  {usedFallbackDrafts && variants.length > 0 && (
+                    <div className="rounded-lg border border-amber-300/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300">
+                      AI generation is currently unavailable, so standard fallback templates were loaded. Review and customize them before scheduling.
+                    </div>
+                  )}
+
                   {variants.length > 0 && (
                     <div className="grid gap-3 md:grid-cols-2">
                       {variants.map((v, index) => {
@@ -821,6 +865,7 @@ export default function CampaignStudio({ onClose, onSaved }) {
                             <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
                               <span className="text-xs font-semibold text-teal-600 dark:text-teal-400">
                                 Draft {index + 1}
+                                {usedFallbackDrafts ? " (Fallback)" : ""}
                                 {isSelected ? " · Selected" : ""}
                               </span>
 
@@ -923,7 +968,9 @@ export default function CampaignStudio({ onClose, onSaved }) {
                   <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
                     <BarChart3 className="h-4 w-4 text-teal-600" />
                     <p className="mt-1.5 text-sm font-bold">Email Dispatch</p>
-                    <p className="text-xs text-slate-500">Automated AI Delivery</p>
+                    <p className="text-xs text-slate-500">
+                      {usedFallbackDrafts ? "Fallback Template" : "Automated AI Delivery"}
+                    </p>
                   </div>
                 </div>
 
@@ -947,8 +994,16 @@ export default function CampaignStudio({ onClose, onSaved }) {
                   <p>
                     <b>Drafts status:</b>{" "}
                     {variants.length > 0 ? (
-                      <span className="text-emerald-600 font-semibold dark:text-emerald-400">
-                        {variants.length} draft(s) available
+                      <span
+                        className={`font-semibold ${
+                          usedFallbackDrafts
+                            ? "text-amber-600 dark:text-amber-400"
+                            : "text-emerald-600 dark:text-emerald-400"
+                        }`}
+                      >
+                        {variants.length}{" "}
+                        {usedFallbackDrafts ? "fallback template(s)" : "AI draft(s)"}{" "}
+                        available
                         {selectedVariant ? " (1 selected)" : ""}
                       </span>
                     ) : (
