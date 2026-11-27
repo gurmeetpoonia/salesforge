@@ -42,6 +42,7 @@ services:
       SHADOW_DATABASE_URL: ${SHADOW_DATABASE_URL:-postgresql://salesforge:salesforge@db:5432/salesforge_shadow?schema=public}
       REDIS_URL: ${REDIS_URL:?Set REDIS_URL (live Redis) in .env}
       SCRAPER_API_URL : http://scraper:8000
+      ACCEPT_HR_MAILBOX: ${ACCEPT_HR_MAILBOX:-0}
       JWT_SECRET: ${JWT_SECRET:-change-this-secret-before-production}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
@@ -73,6 +74,8 @@ services:
       APOLLO_API_KEY: ${APOLLO_API_KEY:-}
       SCRAPER_ENGINE: ${SCRAPER_ENGINE:-linkedin}
       SERPER_API_KEY: ${SERPER_API_KEY:-}
+      ACCEPT_HR_MAILBOX: ${ACCEPT_HR_MAILBOX:-0}
+      DISCOVERY_MAX_COMPANIES: ${DISCOVERY_MAX_COMPANIES:-40}
     ports:
       - "8000:8000"
 
