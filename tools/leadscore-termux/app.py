@@ -1387,10 +1387,9 @@ def selection_result(item: Dict[str, Any], mode: str = "any") -> Tuple[bool, str
     mobile_text = f"valid mobile {item.get('phone_e164') or item.get('phone')}"
 
     if mode == "any":
-        # CRM selection requires a valid personal email.
-        ok = email_ok
-        have = [_email_phrase(item)] if email_ok else []
-        missing = [] if email_ok else [_no_email_phrase(item)]
+        ok = email_ok or mobile_ok
+        have = [x for x in ((_email_phrase(item) if email_ok else ""), (mobile_text if mobile_ok else "")) if x]
+        missing = [x for x in ((_no_email_phrase(item) if not email_ok else ""), (_no_mobile_phrase(item) if not mobile_ok else "")) if x]
 
     elif mode == "email":
         ok = email_ok

@@ -1,4 +1,4 @@
-"""Offline tests for the scraper (no internet, no browser). Run: python test_scraper.py"""
+﻿"""Offline tests for the scraper (no internet, no browser). Run: python test_scraper.py"""
 import os
 import json
 os.environ.setdefault("ENABLE_OSM", "0")
@@ -413,7 +413,7 @@ check("ingest: missing email/phone columns", ingest_error("leads.csv", b"Foo,Bar
 check("ingest: corrupted xlsx", ingest_error("leads.xlsx", b"not a zip") == "unreadable")
 import pandas as _pd, io as _io
 buf = _io.BytesIO()
-_pd.DataFrame({"HR Name": ["Ravi K"], "HR Email": ["ravi.k@zenithsoft.in"], "Mobile NO:": ["9876501234"], "Apollo Verified": ["Yes"]}).to_excel(buf, index=False)
+_pd.DataFrame({"HR Name": ["Ravi K"], "HR Email": ["ravi.k@zentechsolutions.com"], "Mobile NO:": ["9876501234"], "Apollo Verified": ["Yes"]}).to_excel(buf, index=False)
 x = iu.run_ingest("sheet.xlsx", buf.getvalue())
 check("ingest: .xlsx with the pilot worksheet headers works", x["summary"]["qualified"] == 1)
 buf = _io.BytesIO()
