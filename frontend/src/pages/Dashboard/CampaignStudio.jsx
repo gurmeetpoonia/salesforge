@@ -12,6 +12,9 @@ import {
   Check,
   Plus,
   Tag,
+  Eye,
+  Code2,
+  Copy,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -25,8 +28,12 @@ const statuses = [
   "lost",
 ];
 
+const GLASS_CARD =
+  "rounded-2xl border border-white/60 bg-white/65 shadow-[0_8px_32px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_8px_32px_rgba(0,0,0,0.35)]";
+
 const inputClass =
-  "w-full min-w-0 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100";
+  "w-full min-w-0 rounded-xl border border-slate-200/80 bg-white/80 px-3 py-2 text-sm shadow-sm backdrop-blur-md outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-100 dark:placeholder:text-slate-400";
+
 const labelClass =
   "block text-xs font-semibold text-slate-700 dark:text-slate-200";
 
@@ -41,15 +48,73 @@ const getLocalOneMinuteAhead = () => {
   return `${year}-${month}-${day}T${hours}:${minutes}`;
 };
 
-export default function CampaignStudio({ onClose, onSaved }) {
+const parseAudience = (raw) => {
+  if (!raw || raw === "all") return { type: "all" };
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return { type: "all" };
+    }
+  }
+  return raw;
+};
+
+const renderTemplateWithLead = (text, lead) => {
+  if (!text) return "";
+  const fullName = (lead?.name || "Alex Morgan").trim();
+  const parts = fullName.split(/\s+/);
+  const firstName = lead?.firstName || parts[0] || "Alex";
+  const lastName = lead?.lastName || parts.slice(1).join(" ") || "Morgan";
+  const companyName = lead?.companyName || lead?.company || "Acme Corp";
+  const email = lead?.email || "alex@acmecorp.com";
+
+  return text
+    .replace(/\{\{\s*first_name\s*\}\}/gi, firstName)
+    .replace(/\{\{\s*last_name\s*\}\}/gi, lastName)
+    .replace(/\{\{\s*full_name\s*\}\}/gi, fullName)
+    .replace(/\{\{\s*name\s*\}\}/gi, fullName)
+    .replace(/\{\{\s*company_name\s*\}\}/gi, companyName)
+    .replace(/\{\{\s*company\s*\}\}/gi, companyName)
+    .replace(/\{\{\s*email\s*\}\}/gi, email);
+};
+
+export default function CampaignStudio({ onClose, onSaved, initialData = null }) {
+  const initAud = useMemo(
+    () => parseAudience(initialData?.conditions?.audience || initialData?.audience),
+    [initialData]
+  );
+
+  const initSteps = useMemo(() => {
+    const rawSteps = initialData?.conditions?.steps || initialData?.steps || [];
+    if (!Array.isArray(rawSteps) || rawSteps.length === 0) return [];
+    return rawSteps
+      .filter((s) => s?.subject || s?.body)
+      .map((s, idx) => ({
+        id: `cloned-${idx + 1}`,
+        subject: s.subject || "",
+        body: s.body || "",
+      }));
+  }, [initialData]);
+
   const [step, setStep] = useState(0);
-  const [name, setName] = useState("");
-  const [type, setType] = useState("all");
-  const [status, setStatus] = useState("new");
-  const [min, setMin] = useState(40);
-  const [max, setMax] = useState(100);
-  const [tagId, setTagId] = useState("");
-  const [segmentId, setSegmentId] = useState("");
+  const [name, setName] = useState(() =>
+    initialData?.name ? `${initialData.name} (Copy)` : ""
+  );
+  const [type, setType] = useState(() => initAud.type || "all");
+  const [status, setStatus] = useState(() => initAud.status || "new");
+  const [min, setMin] = useState(() =>
+    initAud.min !== undefined ? Number(initAud.min) : 40
+  );
+  const [max, setMax] = useState(() =>
+    initAud.max !== undefined ? Number(initAud.max) : 100
+  );
+  const [tagId, setTagId] = useState(() =>
+    initAud.tagId ? String(initAud.tagId) : ""
+  );
+  const [segmentId, setSegmentId] = useState(() =>
+    initAud.savedSearchId ? String(initAud.savedSearchId) : ""
+  );
   const [tags, setTags] = useState([]);
   const [tagsError, setTagsError] = useState("");
   const [segments, setSegments] = useState([]);
@@ -64,9 +129,12 @@ export default function CampaignStudio({ onClose, onSaved }) {
   const [goal, setGoal] = useState("replies");
   const [valueProp, setValueProp] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [variants, setVariants] = useState([]);
-  const [selectedVariant, setSelectedVariant] = useState("");
+  const [variants, setVariants] = useState(() => initSteps);
+  const [selectedVariant, setSelectedVariant] = useState(() =>
+    initSteps[0]?.id ?? ""
+  );
   const [usedFallbackDrafts, setUsedFallbackDrafts] = useState(false);
+  const [previewLiveValues, setPreviewLiveValues] = useState(true);
   const [copyBusy, setCopyBusy] = useState(false);
   const [count, setCount] = useState(null);
   const [sample, setSample] = useState([]);
@@ -188,6 +256,17 @@ export default function CampaignStudio({ onClose, onSaved }) {
       : "Saved segment: " +
         (segments.find((s) => String(s.id) === String(segmentId))?.name ||
           "none selected");
+
+  const previewLead = sample[0] || {
+    name: "Alex Morgan",
+    companyName: "Acme Corp",
+    email: "alex@acmecorp.com",
+  };
+
+  const chosenVariant = useMemo(
+    () => variants.find((v) => v.id === selectedVariant) || variants[0] || null,
+    [variants, selectedVariant]
+  );
 
   const scan = async () => {
     if (type === "tag" && !tagId) {
@@ -372,9 +451,6 @@ export default function CampaignStudio({ onClose, onSaved }) {
       );
     }
 
-    const chosenVariant =
-      variants.find((v) => v.id === selectedVariant) || variants[0];
-
     setBusy(true);
     try {
       await campaignService.create({
@@ -418,28 +494,37 @@ export default function CampaignStudio({ onClose, onSaved }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 sm:p-6 overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4 sm:p-6 overflow-y-auto">
       <div className="relative w-full max-w-4xl my-auto">
         {/* Floating Close Button */}
         <button
           type="button"
           onClick={onClose}
           aria-label="Close modal"
-          className="absolute -top-3.5 -right-3.5 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-slate-800 text-slate-200 border border-slate-700 shadow-xl transition-all duration-200 hover:bg-rose-600 hover:text-white hover:scale-110 focus:outline-none"
+          className="absolute -top-3.5 -right-3.5 z-20 flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-slate-900/90 text-slate-200 shadow-xl backdrop-blur-md transition-all duration-200 hover:bg-rose-600 hover:text-white hover:scale-110 focus:outline-none"
         >
           <X className="h-4 w-4" />
         </button>
 
-        {/* Modal Window Container */}
-        <div className="w-full h-[84vh] min-h-[580px] max-h-[840px] overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900 flex flex-col">
+        {/* Glass Modal Window Container */}
+        <div className="w-full h-[84vh] min-h-[580px] max-h-[840px] overflow-hidden rounded-3xl border border-white/50 bg-white/85 shadow-[0_24px_64px_rgba(15,23,42,0.22)] backdrop-blur-2xl dark:border-white/15 dark:bg-slate-900/80 dark:shadow-[0_24px_64px_rgba(0,0,0,0.65)] flex flex-col">
           {/* Header */}
-          <header className="border-b border-slate-100 px-6 sm:px-8 py-4 dark:border-slate-800 shrink-0">
-            <p className="text-[11px] font-bold tracking-[0.16em] text-teal-600">
-              SALESFORGE · CAMPAIGN STUDIO
-            </p>
-            <h2 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Create campaign
-            </h2>
+          <header className="border-b border-slate-200/60 bg-white/40 px-6 sm:px-8 py-4 backdrop-blur-md dark:border-white/10 dark:bg-white/[0.02] shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-[11px] font-bold tracking-[0.16em] text-teal-600 dark:text-teal-400">
+                  SALESFORGE · CAMPAIGN STUDIO
+                </p>
+                <h2 className="mt-1 text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
+                  {initialData ? "Duplicate campaign" : "Create campaign"}
+                </h2>
+              </div>
+              {initialData && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-700 dark:text-teal-300">
+                  <Copy className="h-3.5 w-3.5" /> Cloned from "{initialData.name}"
+                </span>
+              )}
+            </div>
           </header>
 
           {/* Body Content */}
@@ -460,7 +545,7 @@ export default function CampaignStudio({ onClose, onSaved }) {
             {/* Stepper Tabs */}
             <nav
               aria-label="Campaign setup steps"
-              className="grid grid-cols-3 gap-3 w-full border-b border-slate-200 pb-5 dark:border-slate-700"
+              className="grid grid-cols-3 gap-3 w-full border-b border-slate-200/60 pb-5 dark:border-white/10"
             >
               {["1 · Audience", "2 · Personalization", "3 · Review"].map(
                 (x, i) => (
@@ -481,8 +566,8 @@ export default function CampaignStudio({ onClose, onSaved }) {
                     className={
                       "w-full py-2.5 px-3 text-center rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-teal-500/30 truncate " +
                       (step === i
-                        ? "bg-teal-600 text-white shadow-md shadow-teal-500/20 font-bold"
-                        : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700")
+                        ? "bg-gradient-to-r from-teal-600 to-teal-500 text-white shadow-lg shadow-teal-500/25 font-bold"
+                        : "border border-white/50 bg-white/50 text-slate-700 backdrop-blur-md hover:bg-white/80 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10")
                     }
                   >
                     {x}
@@ -495,12 +580,12 @@ export default function CampaignStudio({ onClose, onSaved }) {
             {step === 0 && (
               <section className="space-y-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <Users className="h-4 w-4 text-teal-600" /> Define target
+                  <Users className="h-4 w-4 text-teal-600 dark:text-teal-400" /> Define target
                   audience
                 </h3>
 
                 <div className="grid grid-cols-1 items-stretch gap-5 md:grid-cols-2">
-                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-700 dark:bg-slate-900/40 flex flex-col justify-between">
+                  <div className={`${GLASS_CARD} p-5 flex flex-col justify-between`}>
                     <div className="space-y-3">
                       <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-800 dark:text-slate-100">
                         Audience criteria
@@ -581,9 +666,9 @@ export default function CampaignStudio({ onClose, onSaved }) {
                           </div>
 
                           {/* Inline Tag Creation */}
-                          <div className="rounded-lg border border-slate-200/80 bg-white/70 p-2.5 dark:border-slate-700/80 dark:bg-slate-800/50">
+                          <div className="rounded-xl border border-white/60 bg-white/50 p-2.5 backdrop-blur-md dark:border-white/10 dark:bg-white/[0.04]">
                             <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              <Tag className="h-3 w-3 text-teal-600" /> Quick-create tag
+                              <Tag className="h-3 w-3 text-teal-600 dark:text-teal-400" /> Quick-create tag
                             </label>
                             <div className="mt-1.5 flex items-center gap-2">
                               <input
@@ -674,28 +759,28 @@ export default function CampaignStudio({ onClose, onSaved }) {
                         </div>
                       )}
                     </div>
-                    <p className="pt-3 text-xs leading-relaxed text-slate-500">
+                    <p className="pt-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                       Choose which leads should be included in this campaign.
                     </p>
                   </div>
 
-                  <div className="rounded-xl border border-teal-200 bg-white p-5 shadow-sm dark:border-teal-900 dark:bg-slate-900 flex flex-col justify-between">
+                  <div className="rounded-2xl border border-teal-500/30 bg-white/65 p-5 shadow-[0_8px_32px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:border-teal-400/20 dark:bg-white/[0.04] flex flex-col justify-between">
                     <div className="space-y-3">
                       <div className="flex items-center gap-2.5">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-500/15 text-teal-700 dark:text-teal-300">
                           <Users className="h-4 w-4" />
                         </div>
                         <div>
                           <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
                             Audience preview
                           </h4>
-                          <p className="text-[11px] text-slate-500">
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">
                             Check the matching leads
                           </p>
                         </div>
                       </div>
 
-                      <p className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      <p className="rounded-xl border border-white/50 bg-white/60 px-3 py-2 text-xs text-slate-700 backdrop-blur-md dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300">
                         {audienceLabel}
                       </p>
                     </div>
@@ -713,21 +798,21 @@ export default function CampaignStudio({ onClose, onSaved }) {
                 </div>
 
                 {count !== null && (
-                  <div className="w-full rounded-xl border border-teal-200/90 bg-white p-5 shadow-sm dark:border-teal-900 dark:bg-slate-900 mt-4 space-y-3">
-                    <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
+                  <div className={`${GLASS_CARD} w-full p-5 mt-4 space-y-3`}>
+                    <div className="flex items-center justify-between border-b border-slate-200/60 pb-3 dark:border-white/10">
                       <div>
                         <span className="text-2xl font-bold text-slate-900 dark:text-white">
                           {count}
                         </span>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
                           Matching leads from the current preview
                         </p>
                       </div>
                       <span
-                        className={`text-xs font-semibold px-2.5 py-1 rounded-full ${
+                        className={`text-xs font-semibold px-2.5 py-1 rounded-full border ${
                           count > 0
-                            ? "bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-400"
-                            : "bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400"
+                            ? "border-teal-500/20 bg-teal-500/10 text-teal-600 dark:text-teal-400"
+                            : "border-amber-500/20 bg-amber-500/10 text-amber-600 dark:text-amber-400"
                         }`}
                       >
                         {count > 0 ? "Preview Verified" : "No Matching Leads"}
@@ -739,13 +824,13 @@ export default function CampaignStudio({ onClose, onSaved }) {
                         {sample.map((l) => (
                           <div
                             key={l.id}
-                            className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50/80 dark:bg-slate-800/60 border border-slate-200/60 dark:border-slate-700/60 text-xs"
+                            className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-white/60 dark:bg-white/[0.04] border border-white/60 dark:border-white/10 text-xs"
                           >
                             <div className="min-w-0">
                               <span className="font-semibold text-slate-900 dark:text-white">
                                 {l.name || "Unnamed"}
                               </span>{" "}
-                              <span className="text-slate-500">
+                              <span className="text-slate-500 dark:text-slate-400">
                                 · {l.companyName || "No company"}
                               </span>
                             </div>
@@ -769,10 +854,10 @@ export default function CampaignStudio({ onClose, onSaved }) {
             {step === 1 && (
               <section className="space-y-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <Sparkles className="h-4 w-4 text-teal-600" /> AI copy studio
+                  <Sparkles className="h-4 w-4 text-teal-600 dark:text-teal-400" /> AI copy studio
                 </h3>
-                <p className="text-xs leading-relaxed text-slate-500">
-                  Set the direction only. Gemini generates draft variants that you can preview and customize.
+                <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  Set the direction only. Gemini generates draft variants that you can preview with real lead values and customize.
                 </p>
                 <div className="max-w-2xl">
                   <label className={labelClass}>Prompt or keywords</label>
@@ -821,23 +906,47 @@ export default function CampaignStudio({ onClose, onSaved }) {
                   </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200 p-4 dark:border-slate-700 space-y-3">
+                <div className={`${GLASS_CARD} p-4 space-y-3`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
                         AI draft preview
                       </h4>
-                      <p className="text-xs text-slate-500">
-                        Preview only; click Edit on any card to modify text.
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {previewLiveValues
+                          ? `Live previewing as ${previewLead.name || "Sample Lead"} (${previewLead.companyName || "Acme Corp"})`
+                          : "Showing raw template placeholders"}
                       </p>
                     </div>
-                    <UptoButton onClick={generateCopy} disabled={copyBusy}>
-                      {copyBusy ? "Generating…" : "Generate drafts"}
-                    </UptoButton>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {variants.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewLiveValues((prev) => !prev)}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white/70 px-3 py-1.5 text-xs font-semibold text-slate-700 backdrop-blur-md transition hover:border-teal-500 hover:text-teal-600 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:text-teal-400"
+                        >
+                          {previewLiveValues ? (
+                            <>
+                              <Code2 className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                              Show Raw Placeholders
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+                              Live Lead Preview
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <UptoButton onClick={generateCopy} disabled={copyBusy}>
+                        {copyBusy ? "Generating…" : "Generate drafts"}
+                      </UptoButton>
+                    </div>
                   </div>
 
                   {usedFallbackDrafts && variants.length > 0 && (
-                    <div className="rounded-lg border border-amber-300/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300">
+                    <div className="rounded-xl border border-amber-300/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-800 backdrop-blur-md dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300">
                       AI generation is currently unavailable, so standard fallback templates were loaded. Review and customize them before scheduling.
                     </div>
                   )}
@@ -849,6 +958,13 @@ export default function CampaignStudio({ onClose, onSaved }) {
                         const isEditing = editingDraftId === draftId;
                         const isSelected = selectedVariant === (v.id ?? "");
 
+                        const renderedSubject = previewLiveValues
+                          ? renderTemplateWithLead(v.subject, previewLead)
+                          : v.subject;
+                        const renderedBody = previewLiveValues
+                          ? renderTemplateWithLead(v.body, previewLead)
+                          : v.body;
+
                         return (
                           <div
                             key={draftId}
@@ -856,13 +972,13 @@ export default function CampaignStudio({ onClose, onSaved }) {
                               if (!isEditing) setSelectedVariant(v.id ?? "");
                             }}
                             className={
-                              "relative rounded-xl border p-4 text-left transition " +
+                              "relative rounded-2xl border p-4 text-left transition backdrop-blur-md cursor-pointer " +
                               (isSelected
-                                ? "border-teal-500 bg-teal-50/20 ring-2 ring-teal-500/20 dark:bg-teal-950/20"
-                                : "border-slate-200 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/40")
+                                ? "border-teal-500 bg-teal-500/10 ring-2 ring-teal-500/20 dark:bg-teal-950/30"
+                                : "border-white/60 bg-white/60 hover:border-teal-400/50 dark:border-white/10 dark:bg-white/[0.04]")
                             }
                           >
-                            <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                            <div className="flex items-center justify-between pb-2 border-b border-slate-200/60 dark:border-white/10">
                               <span className="text-xs font-semibold text-teal-600 dark:text-teal-400">
                                 Draft {index + 1}
                                 {usedFallbackDrafts ? " (Fallback)" : ""}
@@ -875,14 +991,14 @@ export default function CampaignStudio({ onClose, onSaved }) {
                                     <button
                                       type="button"
                                       onClick={(e) => saveEditedDraft(e, draftId)}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-teal-600 text-white hover:bg-teal-700"
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-teal-600 text-white hover:bg-teal-700"
                                     >
                                       <Check className="h-3 w-3" /> Save
                                     </button>
                                     <button
                                       type="button"
                                       onClick={cancelEditDraft}
-                                      className="px-2.5 py-1 rounded text-[11px] font-semibold bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200"
+                                      className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-slate-200/80 text-slate-700 hover:bg-slate-300 dark:bg-white/10 dark:text-slate-200"
                                     >
                                       Cancel
                                     </button>
@@ -891,7 +1007,7 @@ export default function CampaignStudio({ onClose, onSaved }) {
                                   <button
                                     type="button"
                                     onClick={(e) => startEditDraft(e, v, index)}
-                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium text-slate-500 hover:text-teal-600 dark:text-slate-400 dark:hover:text-teal-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-medium text-slate-600 hover:text-teal-600 dark:text-slate-300 dark:hover:text-teal-400 hover:bg-white/60 dark:hover:bg-white/10 transition-colors"
                                     title="Edit this draft"
                                   >
                                     <Edit2 className="h-3.5 w-3.5" /> Edit
@@ -927,10 +1043,10 @@ export default function CampaignStudio({ onClose, onSaved }) {
                             ) : (
                               <div className="mt-2.5 space-y-2">
                                 <p className="break-words text-sm font-semibold text-slate-900 dark:text-white">
-                                  {v.subject}
+                                  {renderedSubject}
                                 </p>
                                 <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                                  {v.body}
+                                  {renderedBody}
                                 </p>
                               </div>
                             )}
@@ -947,28 +1063,34 @@ export default function CampaignStudio({ onClose, onSaved }) {
             {step === 2 && (
               <section className="space-y-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <BarChart3 className="h-4 w-4 text-teal-600" /> Review &
+                  <BarChart3 className="h-4 w-4 text-teal-600 dark:text-teal-400" /> Review &
                   schedule
                 </h3>
                 <div className="grid gap-3 md:grid-cols-3">
-                  <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
-                    <Users className="h-4 w-4 text-teal-600" />
-                    <p className="mt-1.5 text-lg font-bold">
+                  <div className={`${GLASS_CARD} p-4`}>
+                    <Users className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                    <p className="mt-1.5 text-lg font-bold text-slate-900 dark:text-white">
                       {count === null ? "Not scanned" : count}
                     </p>
-                    <p className="text-xs leading-relaxed text-slate-500">
+                    <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                       Expected leads from preview.
                     </p>
                   </div>
-                  <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
-                    <Sparkles className="h-4 w-4 text-teal-600" />
-                    <p className="mt-1.5 text-sm font-bold">{tone}</p>
-                    <p className="text-xs text-slate-500">Tone · goal: {goal}</p>
+                  <div className={`${GLASS_CARD} p-4`}>
+                    <Sparkles className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                    <p className="mt-1.5 text-sm font-bold capitalize text-slate-900 dark:text-white">
+                      {tone}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Tone · goal: {goal}
+                    </p>
                   </div>
-                  <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
-                    <BarChart3 className="h-4 w-4 text-teal-600" />
-                    <p className="mt-1.5 text-sm font-bold">Email Dispatch</p>
-                    <p className="text-xs text-slate-500">
+                  <div className={`${GLASS_CARD} p-4`}>
+                    <BarChart3 className="h-4 w-4 text-teal-600 dark:text-teal-400" />
+                    <p className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                      Email Dispatch
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
                       {usedFallbackDrafts ? "Fallback Template" : "Automated AI Delivery"}
                     </p>
                   </div>
@@ -984,7 +1106,7 @@ export default function CampaignStudio({ onClose, onSaved }) {
                   />
                 </div>
 
-                <div className="rounded-xl border border-slate-200 p-4 text-xs dark:border-slate-700 space-y-1">
+                <div className={`${GLASS_CARD} p-4 text-xs space-y-1.5 text-slate-700 dark:text-slate-200`}>
                   <p>
                     <b>Audience:</b> {audienceLabel}
                   </p>
@@ -1016,13 +1138,35 @@ export default function CampaignStudio({ onClose, onSaved }) {
                     <b>Schedule:</b> {schedule || "Not set"}
                   </p>
                 </div>
+
+                {/* Live Rendered Sample Email Card */}
+                {chosenVariant && (
+                  <div className={`${GLASS_CARD} p-4 space-y-2`}>
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/60 pb-2 dark:border-white/10">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-600 dark:text-teal-400">
+                        <Eye className="h-3.5 w-3.5" /> Live sample email preview
+                      </span>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        To: {previewLead.name || "Sample Lead"} ({previewLead.email || "alex@acmecorp.com"})
+                      </span>
+                    </div>
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Subject: {renderTemplateWithLead(chosenVariant.subject, previewLead)}
+                    </p>
+                    <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                      {renderTemplateWithLead(chosenVariant.body, previewLead)}
+                    </p>
+                  </div>
+                )}
               </section>
             )}
           </div>
 
           {/* Footer */}
-          <footer className="flex items-center justify-between border-t border-slate-100 bg-slate-50 px-6 sm:px-8 py-4 dark:border-slate-800 dark:bg-slate-900/60 shrink-0">
-            <span className="text-xs text-slate-500">Step {step + 1} of 3</span>
+          <footer className="flex items-center justify-between border-t border-slate-200/60 bg-white/45 px-6 sm:px-8 py-4 backdrop-blur-md dark:border-white/10 dark:bg-white/[0.02] shrink-0">
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              Step {step + 1} of 3
+            </span>
 
             <div className="flex items-center gap-3">
               {step > 0 && (
