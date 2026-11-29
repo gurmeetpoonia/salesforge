@@ -567,10 +567,11 @@ const Leads = () => {
         localPart === name ||
         localPart.startsWith(`${name}.`) ||
         localPart.startsWith(`${name}_`) ||
-        localPart.startsWith(`${name}-`)
+        localPart.startsWith(`${name}-`) ||
+        (localPart.startsWith(name) && /^\d+$/.test(localPart.slice(name.length)))
     );
 
-       return !isGenericEmail;
+    return !isGenericEmail;
   };
 
   const toggleFindSelectAll = () => {

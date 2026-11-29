@@ -61,7 +61,7 @@ def is_generic_email_name(base: str) -> bool:
     """Match generic mailbox names and their dotted, underscored or hyphenated variants."""
     base = base.lower()
     return any(
-        base == name or re.match(rf"^{re.escape(name)}[._-]", base)
+        base == name or re.match(rf"^{re.escape(name)}([._-]|\d+$)", base)
         for name in GENERIC_EMAIL_NAMES
     )
 

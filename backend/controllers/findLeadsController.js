@@ -67,7 +67,8 @@ const parseHrEmail = (hrContact) => {
       localPart === name ||
       localPart.startsWith(`${name}.`) ||
       localPart.startsWith(`${name}_`) ||
-      localPart.startsWith(`${name}-`)
+      localPart.startsWith(`${name}-`) ||
+      (localPart.startsWith(name) && /^\d+$/.test(localPart.slice(name.length)))
   );
 
   if (isGenericEmail && !(ACCEPT_HR_MAILBOX && HR_ROLE_RE.test(localPart))) {
