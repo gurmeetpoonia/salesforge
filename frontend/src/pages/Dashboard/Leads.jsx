@@ -539,59 +539,38 @@ const Leads = () => {
       .toLowerCase();
 
     const genericNames = [
-      "careers",
-      "career",
-      "jobs",
-      "job",
-      "hr",
-      "info",
-      "contact",
-      "hello",
-      "support",
-      "admin",
-      "recruitment",
-      "recruiter",
-      "talent",
-      "hiring",
-      "office",
-      "mail",
-      "enquiry",
-      "inquiry",
-      "apply",
-      "team",
-      "sales",
-      "marketing",
-      "billing",
-      "accounts",
-      "account",
-      "finance",
-      "legal",
-      "press",
-      "media",
-      "privacy",
-      "abuse",
-      "noreply",
-      "no-reply",
-      "webmaster",
-      "postmaster",
-      "feedback",
-      "help",
-      "service",
-      "services",
-      "customercare",
-      "customer-care",
-      "enquiries",
-      "partners",
-      "partnership",
-      "business",
-      "general",
-      "reception",
+      "careers", "career", "jobs", "job", "hr",
+      "info", "information", "contact", "hello", "general",
+      "support", "help", "helpdesk", "service", "services",
+      "care", "customercare", "wecare", "customer-care",
+      "admin", "office", "mail", "team", "reception",
+      "enquiry", "enquiries", "inquiry", "inquiries",
+      "recruitment", "recruiter", "recruiting", "talent",
+      "hiring", "apply",
+      "sales", "marketing", "billing", "accounts", "account",
+      "finance", "legal", "press", "media", "privacy",
+      "abuse", "feedback", "noreply", "no-reply",
+      "webmaster", "postmaster", "infodesk", "desk",
+      "partners", "partnership", "business",
     ];
 
-    // An HR mailbox (hr@, careers@ ...) is allowed when the scraper marked it valid (ACCEPT_HR_MAILBOX=1).
-    if (lead["EMAIL KIND"] === "hr_mailbox" && lead["EMAIL STATUS"] === "Valid") return true;
+    // Allow HR mailboxes when marked valid by the scraper.
+    if (
+      lead["EMAIL KIND"] === "hr_mailbox" &&
+      lead["EMAIL STATUS"] === "Valid"
+    ) {
+      return true;
+    }
 
-    return !genericNames.includes(localPart);
+    const isGenericEmail = genericNames.some(
+      (name) =>
+        localPart === name ||
+        localPart.startsWith(`${name}.`) ||
+        localPart.startsWith(`${name}_`) ||
+        localPart.startsWith(`${name}-`)
+    );
+
+       return !isGenericEmail;
   };
 
   const toggleFindSelectAll = () => {
