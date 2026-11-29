@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 import pandas as pd
 
 from intelligent_filter import evaluate, filter_enabled
-from lead_validation import is_blank, lead_confidence, validate_email, validate_phone
+from lead_validation import batch_cutoffs, is_blank, lead_confidence, validate_email, validate_phone
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 5000
@@ -250,8 +250,12 @@ def run_ingest(filename: str, data: bytes, progress: Optional[Callable[[Dict[str
         if progress:
             progress({"processed": done, "total": stats["total"]})
 
+    # Confidence = contact quality, lowered when the lead score is weak. Cutoffs adapt to this upload.
+    cutoffs = batch_cutoffs([r.get("score") for r in rows if r["status"] == "qualified"])
+    stats["score_cutoffs"] = {"high": cutoffs[0], "low": cutoffs[1]}
     for r in rows:  # how sure we are, shown next to every row
         r["confidence"], r["confidence_reason"] = (
-            lead_confidence({"HR EMAIL": r["email"], "HR NAME": r["name"] if "name" in cols else "", "HR PHONE": r["phone"]})
+            lead_confidence({"HR EMAIL": r["email"], "HR NAME": r["name"] if "name" in cols else "", "HR PHONE": r["phone"]},
+                            score=r.get("score"), cutoffs=cutoffs)
             if r["status"] in ("qualified", "phone_only") else ("none", "; ".join(r["reasons"]) or "Not usable"))
     return {"summary": stats, "rows": rows, "warnings": warnings, "columns": cols}
