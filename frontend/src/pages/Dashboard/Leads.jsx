@@ -1,5 +1,3 @@
-
-import FollowUpBanner from "@/components/leads/FollowUpBanner";
 import ConfidenceBadge from "@/components/leads/ConfidenceBadge";
 import { downloadCsv } from "@/utils/csvDownload";
 import React, { useEffect, useState, useRef } from "react";
@@ -107,17 +105,23 @@ const Leads = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const [filters, setFilters] = useState({
-    search: "",
-    status: "",
-    source: "",
-    tagId: "",
-    sortBy: "createdAt",
-    order: "desc",
-  });
+  // Coming back from another page (sidebar) restores what the user left: filters, the open
+  // Find Leads panel, its search text and its last list. Cleared on a full browser reload.
+  const savedUi = pageCache.get("leads:ui") || {};
+
+  const [filters, setFilters] = useState(
+    savedUi.filters || {
+      search: "",
+      status: "",
+      source: "",
+      tagId: "",
+      sortBy: "createdAt",
+      order: "desc",
+    }
+  );
 
   const [showCreate, setShowCreate] = useState(false);
-  const [showFindLeads, setShowFindLeads] = useState(false);
+  const [showFindLeads, setShowFindLeads] = useState(!!savedUi.showFindLeads);
 
   const [tags, setTags] = useState([]);
   const [selected, setSelected] = useState([]);
@@ -154,13 +158,20 @@ const Leads = () => {
   }, [showFilterMenu]);
   const [savedSearches, setSavedSearches] = useState([]);
 
+  useEffect(() => {
+    pageCache.set("leads:ui", { filters, showFindLeads, findQuery });
+  }, [filters, showFindLeads, findQuery]);
+
   // Find Leads states
-  const [findQuery, setFindQuery] = useState("");
+  const savedFind = savedUi.showFindLeads
+    ? pageCache.get(`find:candidates:${(savedUi.findQuery || "").trim()}`)
+    : null;
+  const [findQuery, setFindQuery] = useState(savedUi.findQuery || "");
   const [findJobId, setFindJobId] = useState(null);
-  const [findStatus, setFindStatus] = useState("idle");
-  const [findResults, setFindResults] = useState([]);
+  const [findStatus, setFindStatus] = useState(savedFind ? "done" : "idle");
+  const [findResults, setFindResults] = useState(savedFind?.leads || []);
   const [findNote, setFindNote] = useState("");
-  const [findInCrm, setFindInCrm] = useState(0);
+  const [findInCrm, setFindInCrm] = useState(savedFind?.alreadyInCrm || 0);
   // Live discovery (free sources): runs after the instant HR list and adds new leads to it
   const [discoverJobId, setDiscoverJobId] = useState(null);
   const [discoverStatus, setDiscoverStatus] = useState("idle"); // idle | running | done | error
@@ -177,13 +188,19 @@ const Leads = () => {
   const heading = darkMode ? "text-white" : "text-slate-900";
   const subtext = darkMode ? "text-slate-400" : "text-slate-500";
   const body = darkMode ? "text-slate-300" : "text-slate-600";
-  const card = darkMode
-    ? "bg-slate-900 border-slate-800"
-    : "bg-white border-slate-100";
+  // Glass card, same look as the Campaigns page
+  const card =
+    "border-white/60 bg-white/65 shadow-[0_12px_40px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_12px_40px_rgba(0,0,0,0.40)]";
+  // 3D tile: lifts on hover
+  const tile3d =
+    "group relative overflow-hidden rounded-2xl border border-white/60 bg-gradient-to-br from-white/75 to-white/45 p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(15,23,42,0.14)] dark:border-white/10 dark:from-white/[0.07] dark:to-white/[0.02] dark:shadow-[0_10px_30px_rgba(0,0,0,0.35)]";
+  const glassBtn =
+    "border border-white/60 bg-white/60 text-slate-700 shadow-sm backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-white/90 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/10";
+  const glassTable = "overflow-x-auto rounded-2xl border border-white/60 bg-white/50 backdrop-blur-md dark:border-white/10 dark:bg-white/[0.03]";
   const divider = darkMode ? "border-slate-800" : "border-slate-200";
   const inputBg = darkMode
-    ? "bg-slate-800 border-slate-700 text-white"
-    : "bg-white border-slate-300 text-slate-900";
+    ? "bg-white/[0.06] border-white/10 text-white backdrop-blur-md"
+    : "bg-white/70 border-white/60 text-slate-900 backdrop-blur-md";
   const pill = darkMode
     ? "bg-teal-900/50 text-teal-400"
     : "bg-teal-50 text-teal-700";
@@ -289,8 +306,8 @@ const Leads = () => {
   useEffect(() => {
     if (!showFindLeads) return;
     (async () => {
-      const res = await loadCandidates("");
-      if (res && !res.seeded) startFind(null, "*");
+      const res = await loadCandidates(findQuery.trim());
+      if (res && !res.seeded && !findQuery.trim()) startFind(null, "*");
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showFindLeads]);
@@ -757,7 +774,12 @@ const Leads = () => {
         <div className="absolute inset-0 pointer-events-none">
           <div
             className={`absolute top-0 right-0 w-96 h-96 rounded-full blur-3xl ${
-              darkMode ? "bg-teal-900/10" : "bg-teal-300/20"
+              darkMode ? "bg-teal-900/20" : "bg-teal-300/30"
+            }`}
+          />
+          <div
+            className={`absolute -bottom-10 left-1/4 w-72 h-72 rounded-full blur-3xl ${
+              darkMode ? "bg-blue-900/15" : "bg-blue-300/20"
             }`}
           />
         </div>
@@ -785,11 +807,7 @@ const Leads = () => {
               >
                 <Button
                   variant="secondary"
-                  className={
-                    !darkMode
-                      ? "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50"
-                      : "bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700"
-                  }
+                  className={glassBtn}
                 >
                   <Download className="h-4 w-4" /> Export
                 </Button>
@@ -798,11 +816,7 @@ const Leads = () => {
               <Button
                 onClick={() => openPanel("find")}
                 variant="secondary"
-                className={
-                  !darkMode
-                    ? "bg-white text-slate-700 border border-slate-300 hover:bg-slate-50"
-                    : "bg-slate-800 text-slate-200 border border-slate-700 hover:bg-slate-700"
-                }
+                className={glassBtn}
               >
                 <Search className="h-4 w-4" /> Find Leads
               </Button>
@@ -957,7 +971,7 @@ const Leads = () => {
                   return (
                     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
                       {items.map((it) => (
-                        <div key={it.label} className={`rounded-xl border p-4 ${darkMode ? "border-slate-800 bg-slate-900/40" : "border-slate-200 bg-white"}`}>
+                        <div key={it.label} className={tile3d}>
                           <div className="flex items-center justify-between">
                             <p className={`text-xs font-medium ${subtext}`}>{it.label}</p>
                             <span className={`rounded-lg p-1.5 ${it.tone}`}>
@@ -979,7 +993,18 @@ const Leads = () => {
                       : ""}
                   </p>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {findResults.some(isPhoneOnlyFindLead) && (
+                      <Button
+                        type="button"
+                        onClick={() => downloadPhoneFollowUp(findResults.filter(isPhoneOnlyFindLead))}
+                        variant="secondary"
+                        title="Valid mobile, no email. Kept out of the CRM; use this list for follow-up calls."
+                        className="border border-sky-400/60 bg-transparent text-sky-600 hover:bg-sky-500/10 dark:text-sky-300"
+                      >
+                        <Download className="h-4 w-4" /> Phone-only ({findResults.filter(isPhoneOnlyFindLead).length})
+                      </Button>
+                    )}
                     <Button
                       onClick={deleteFindSelected}
                       disabled={findSelected.length === 0}
@@ -998,9 +1023,9 @@ const Leads = () => {
                   </div>
                 </div>
 
-                <div className="overflow-x-auto rounded-xl border dark:border-slate-800">
-                  <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">
-                    <thead className="bg-slate-50 dark:bg-slate-800/50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                <div className={glassTable}>
+                  <table className="min-w-full divide-y divide-slate-200/70 text-sm dark:divide-white/10">
+                    <thead className="bg-white/40 dark:bg-white/[0.05] text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       <tr>
                         <th className="py-3 px-4 w-12">
                           <input
@@ -1130,11 +1155,6 @@ const Leads = () => {
                   </table>
                 </div>
 
-                <FollowUpBanner
-                  darkMode={darkMode}
-                  count={findResults.filter(isPhoneOnlyFindLead).length}
-                  onDownload={() => downloadPhoneFollowUp(findResults.filter(isPhoneOnlyFindLead))}
-                />
                   </>
                 )}
               </div>
@@ -1270,26 +1290,10 @@ const Leads = () => {
       {!loading && items.length === 0 && total === 0 && !(filters.search || filters.status || filters.source || filters.tagId) ? (
         <section>
           <div className={`flex flex-col items-center rounded-2xl border px-6 py-16 text-center ${card}`}>
-            <span className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#00b5ad]/10 text-[#00b5ad]">
+            <span className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#00b5ad]/10 text-[#00b5ad] shadow-[0_10px_30px_rgba(20,184,166,0.20)]">
               <Users className="h-8 w-8" />
             </span>
             <h2 className={`text-xl font-semibold ${heading}`}>No leads yet</h2>
-            <p className={`mt-2 max-w-md text-sm ${subtext}`}>
-              Upload a CSV or Excel file, let Find Leads discover HR contacts, or add one by hand. Only leads with a valid email are saved here.
-            </p>
-            {isMember && (
-              <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-                <Button onClick={() => openPanel("scraper")}>
-                  <Upload className="h-4 w-4" /> Upload CSV / Excel
-                </Button>
-                <Button onClick={() => openPanel("find")} variant="secondary">
-                  <Search className="h-4 w-4" /> Find Leads
-                </Button>
-                <Button onClick={() => openPanel("create")} variant="secondary">
-                  <Plus className="h-4 w-4" /> New Lead
-                </Button>
-              </div>
-            )}
           </div>
         </section>
       ) : (
