@@ -1,5 +1,5 @@
 ﻿// Marketing campaigns page.
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { campaignService, tagService, savedSearchService } from "@/services";
 import {
   useUptoStyles,
@@ -7,21 +7,17 @@ import {
   UptoHero,
   UptoButton,
   UptoInput,
-  UptoBadge,
   UptoSpinner,
   UptoError,
   UptoEmptyState,
-  UptoCard,
 } from "@/components/UI/UptoHooks";
 import {
   Megaphone,
   Sparkles,
-  Plus,
   Play,
   Pause,
   Square,
   Clock,
-  Calendar,
   ChevronDown,
   ChevronUp,
   Edit2,
@@ -31,6 +27,16 @@ import {
   AlertCircle,
   Activity,
   Copy,
+  Search,
+  ArrowUpDown,
+  Flame,
+  TrendingUp,
+  Info,
+  ShieldAlert,
+  MailOpen,
+  MousePointerClick,
+  MessageSquareReply,
+  RefreshCw,
 } from "lucide-react";
 import CampaignStudio from "./CampaignStudio";
 import { toast } from "sonner";
@@ -58,52 +64,45 @@ const STATUS_STYLE = {
   stopped: "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20",
 };
 
-const timeAgo = (value) => {
-  if (!value) return "No emails sent yet";
-  const diff = Math.max(0, Date.now() - new Date(value).getTime());
-  const min = Math.floor(diff / 60000);
-  if (min < 1) return "Last email: just now";
-  if (min < 60) return `Last email: ${min} min ago`;
-  const hr = Math.floor(min / 60);
-  if (hr < 24) return `Last email: ${hr} h ago`;
-  return `Last email: ${Math.floor(hr / 24)} d ago`;
+const FILTER_TABS = [
+  { id: "all", label: "All" },
+  { id: "running", label: "Running" },
+  { id: "scheduled", label: "Scheduled" },
+  { id: "completed", label: "Completed" },
+  { id: "paused", label: "Paused" },
+];
+
+const PRIORITY_STYLE = {
+  high: {
+    badge:
+      "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:bg-rose-500/15 dark:text-rose-300",
+    label: "High",
+    Icon: Flame,
+  },
+  medium: {
+    badge:
+      "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-300",
+    label: "Medium",
+    Icon: TrendingUp,
+  },
+  low: {
+    badge:
+      "border-teal-500/30 bg-teal-500/10 text-teal-700 dark:border-teal-400/30 dark:bg-teal-500/15 dark:text-teal-300",
+    label: "Low",
+    Icon: Info,
+  },
 };
 
-const Stat = ({ label, value, hint, accent }) => (
-  <div className="rounded-xl border border-slate-200/80 bg-white/70 p-3 dark:border-slate-800 dark:bg-slate-900/60">
-    <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{label}</div>
-    <div className={`mt-1 text-xl font-bold ${accent || "text-slate-900 dark:text-white"}`}>{value}</div>
-    {hint ? <div className="text-[11px] text-slate-500">{hint}</div> : null}
-  </div>
-);
-
-const FunnelBar = ({ label, count, rate, color }) => (
-  <div>
-    <div className="mb-1 flex items-center justify-between text-xs">
-      <span className="text-slate-500 dark:text-slate-400">{label}</span>
-      <span className="font-semibold text-slate-800 dark:text-slate-100">
-        {count} <span className="font-normal text-slate-500">({rate}%)</span>
-      </span>
-    </div>
-    <div className="h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-      <div className={`h-full rounded-full ${color}`} style={{ width: `${Math.min(100, rate)}%` }} />
-    </div>
-  </div>
-);
-
-const RateCell = ({ rate, count, color }) => (
-  <div className="min-w-[88px]">
-    <div className="flex items-baseline gap-1.5">
-      <span className="text-sm font-semibold text-slate-900 dark:text-white">{rate ?? 0}%</span>
-      <span className="text-[11px] text-slate-500">{count ?? 0}</span>
-    </div>
-    <div className="mt-1 h-1 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
-      <div className={`h-full rounded-full transition-all duration-500 ${color}`} style={{ width: `${Math.min(100, rate || 0)}%` }} />
-    </div>
-  </div>
-);
-
-const OPT_TH = "px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-slate-500";
+const getCampaignStatusKey = (c) => {
+  const st = c.conditions?.status;
+  if (st === "paused") return "paused";
+  if (st === "completed") return "completed";
+  if (st === "error") return "error";
+  if (st === "cancelled" || st === "stopped") return "stopped";
+  if (c.active) return "running";
+  if (st === "scheduled") return "scheduled";
+  return "draft";
+};
 
 const progressOf = (c) => {
   if (c.status === "completed") return 100;
@@ -111,9 +110,341 @@ const progressOf = (c) => {
   return Math.min(100, Math.round(((c.enrolledByStatus?.COMPLETED || 0) / c.enrolled) * 100));
 };
 
-const CampaignOptimization = ({ optimization, loading, updatedAt, onRefresh, darkMode }) => {
+// Pure-SVG circular donut gauge for Open / Click / Reply rates
+const RateDonut = ({ rate, count, sent, thresholds, emptyLabel, subLabel }) => {
+  const numericRate = Math.max(0, Math.min(100, Number(rate) || 0));
+  const numericCount = Number(count) || 0;
+  const numericSent = Number(sent) || 0;
+  const hasTrackedData = numericSent > 0 && numericCount > 0;
+
+  const size = 54;
+  const strokeWidth = 5;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = hasTrackedData
+    ? circumference - (numericRate / 100) * circumference
+    : circumference;
+
+  let strokeColor = "#94a3b8"; // slate-400
+  let textColor = "text-slate-500 dark:text-slate-400";
+  let badgeText = "Pending";
+  let badgeClass =
+    "bg-slate-500/10 text-slate-600 dark:text-slate-400 border-slate-500/20";
+
+  if (hasTrackedData) {
+    if (numericRate < thresholds.low) {
+      strokeColor = "#f43f5e"; // rose-500
+      textColor = "text-rose-600 dark:text-rose-400";
+      badgeText = "Low";
+      badgeClass =
+        "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20";
+    } else if (numericRate <= thresholds.high) {
+      strokeColor = "#f59e0b"; // amber-500
+      textColor = "text-amber-600 dark:text-amber-400";
+      badgeText = "Fair";
+      badgeClass =
+        "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20";
+    } else {
+      strokeColor = "#10b981"; // emerald-500
+      textColor = "text-emerald-600 dark:text-emerald-400";
+      badgeText = "Strong";
+      badgeClass =
+        "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20";
+    }
+  }
+
+  return (
+    <div className="flex items-center gap-2.5 min-w-[148px]">
+      <div className="relative h-[54px] w-[54px] shrink-0">
+        <svg width={size} height={size} className="-rotate-90">
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="transparent"
+            stroke="currentColor"
+            strokeWidth={strokeWidth}
+            className="text-slate-200/80 dark:text-white/10"
+          />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="transparent"
+            stroke={strokeColor}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            className="transition-all duration-500"
+          />
+        </svg>
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span className={`text-[11px] font-bold tracking-tight ${textColor}`}>
+            {hasTrackedData ? `${numericRate}%` : "—"}
+          </span>
+        </div>
+      </div>
+
+      <div className="min-w-0">
+        {hasTrackedData ? (
+          <>
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs font-bold text-slate-900 dark:text-white">
+                {numericCount}
+              </span>
+              <span
+                className={`rounded-full border px-1.5 py-0.2 text-[10px] font-semibold ${badgeClass}`}
+              >
+                {badgeText}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+              {subLabel}
+            </p>
+          </>
+        ) : (
+          <p className="text-[11px] font-medium leading-snug text-slate-500 dark:text-slate-400 max-w-[105px]">
+            {emptyLabel}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// Pure-SVG compact progress ring for Your Campaigns table
+const ProgressRing = ({ percent, statusKey }) => {
+  const pct = Math.max(0, Math.min(100, Number(percent) || 0));
+  const size = 34;
+  const strokeWidth = 3.5;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference - (pct / 100) * circumference;
+
+  const color =
+    statusKey === "completed"
+      ? "#10b981"
+      : statusKey === "paused"
+      ? "#f59e0b"
+      : statusKey === "error" || statusKey === "stopped"
+      ? "#f43f5e"
+      : "#14b8a6";
+
+  return (
+    <div className="inline-flex items-center gap-2">
+      <div className="relative h-[34px] w-[34px] shrink-0">
+        <svg width={size} height={size} className="-rotate-90">
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="transparent"
+            stroke="currentColor"
+            strokeWidth={strokeWidth}
+            className="text-slate-200/80 dark:text-white/10"
+          />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="transparent"
+            stroke={color}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            className="transition-all duration-500"
+          />
+        </svg>
+        <span className="absolute inset-0 flex items-center justify-center text-[9px] font-bold text-slate-800 dark:text-slate-100">
+          {pct}%
+        </span>
+      </div>
+    </div>
+  );
+};
+
+// Per-campaign horizontal conversion funnel: Enrolled -> Sent -> Delivered -> Tracked Opens -> Clicked -> Replied
+const CampaignFunnel = ({ campaign }) => {
+  const enrolled = Number(campaign.enrolled) || 0;
+  const sent = Number(campaign.sent) || 0;
+  const delivered = Number(campaign.delivered) || 0;
+  const opened = Number(campaign.opened) || 0;
+  const clicked = Number(campaign.clicked) || 0;
+  const replied = Number(campaign.replied) || 0;
+
+  const base = Math.max(enrolled, sent, 1);
+
+  const stages = [
+    { key: "enrolled", label: "Enrolled", value: enrolled, color: "bg-slate-500 dark:bg-slate-400" },
+    { key: "sent", label: "Sent", value: sent, color: "bg-sky-500" },
+    { key: "delivered", label: "Delivered", value: delivered, color: "bg-teal-500" },
+    { key: "opened", label: "Tracked Opens", value: opened, color: "bg-indigo-500" },
+    { key: "clicked", label: "Clicked", value: clicked, color: "bg-blue-500" },
+    { key: "replied", label: "Replied", value: replied, color: "bg-emerald-500" },
+  ];
+
+  return (
+    <div className="min-w-[230px] max-w-[270px] space-y-1.5">
+      {stages.map((st, idx) => {
+        const prevVal = idx === 0 ? st.value : stages[idx - 1].value;
+        const pctOfBase = st.value > 0 ? Math.max(6, Math.round((st.value / base) * 100)) : 0;
+        const stepConv =
+          idx > 0 && prevVal > 0 ? `${Math.round((st.value / prevVal) * 100)}%` : null;
+
+        return (
+          <div key={st.key} className="space-y-0.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-slate-600 dark:text-slate-300">{st.label}</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {st.value}
+                {stepConv !== null && st.value > 0 ? (
+                  <span className="ml-1 font-normal text-[10px] text-slate-500 dark:text-slate-400">
+                    ({stepConv})
+                  </span>
+                ) : null}
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/10">
+              <div
+                className={`h-full rounded-full transition-all duration-500 ${st.color}`}
+                style={{ width: `${pctOfBase}%` }}
+              />
+            </div>
+          </div>
+        );
+      })}
+      {sent > 0 && opened === 0 && clicked === 0 && (
+        <p className="pt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+          Open & click pixel tracking not active on sent emails yet.
+        </p>
+      )}
+    </div>
+  );
+};
+
+// Build metric-specific recommendation chips with priority + optional Duplicate action
+const buildRecommendationChips = (c) => {
+  const chips = [];
+  const sent = Number(c.sent) || 0;
+  const bounced = Number(c.bounced) || 0;
+  const bounceRate = Number(c.bounceRate) || 0;
+  const opened = Number(c.opened) || 0;
+  const openRate = Number(c.openRate) || 0;
+  const clicked = Number(c.clicked) || 0;
+  const clickRate = Number(c.clickRate) || 0;
+  const replied = Number(c.replied) || 0;
+  const replyRate = Number(c.replyRate) || 0;
+
+  if (c.status === "scheduled" && sent === 0) {
+    chips.push({
+      id: "scheduled-ready",
+      priority: "low",
+      text: "Scheduled and ready to dispatch",
+      Icon: Clock,
+    });
+    return chips;
+  }
+
+  if (c.status === "paused") {
+    chips.push({
+      id: "paused-resume",
+      priority: "medium",
+      text: "Campaign is paused — resume to finish delivery",
+      Icon: Pause,
+    });
+  }
+
+  if (bounceRate >= 5 || bounced > 0) {
+    chips.push({
+      id: "high-bounce",
+      priority: "high",
+      text: `Verify lead emails (${bounced} bounced · ${bounceRate}%)`,
+      Icon: ShieldAlert,
+    });
+  }
+
+  if (sent > 0 && opened === 0) {
+    chips.push({
+      id: "no-opens-tracked",
+      priority: "low",
+      text: "No opens tracked yet — test a sharper subject line",
+      Icon: MailOpen,
+      actionType: "duplicate_subject",
+      actionLabel: "Duplicate with new subject",
+    });
+  } else if (sent > 0 && openRate < 20) {
+    chips.push({
+      id: "low-open-rate",
+      priority: "high",
+      text: `Low tracked open rate (${openRate}%) — test a new subject line`,
+      Icon: MailOpen,
+      actionType: "duplicate_subject",
+      actionLabel: "Duplicate with new subject",
+    });
+  }
+
+  if (opened > 0 && (clicked === 0 || clickRate < 5)) {
+    chips.push({
+      id: "low-click-rate",
+      priority: "medium",
+      text:
+        clicked === 0
+          ? "Opens recorded with 0 clicks — strengthen your CTA link"
+          : `Low click rate (${clickRate}%) — clarify your call-to-action`,
+      Icon: MousePointerClick,
+    });
+  }
+
+  if (sent > 0 && replied === 0 && opened > 0) {
+    chips.push({
+      id: "no-replies-yet",
+      priority: "medium",
+      text: "No replies tracked yet — try a shorter question-based ending",
+      Icon: MessageSquareReply,
+      actionType: "duplicate_subject",
+      actionLabel: "Duplicate & refine copy",
+    });
+  } else if (replyRate >= 3) {
+    chips.push({
+      id: "strong-replies",
+      priority: "low",
+      text: `Strong ${replyRate}% reply rate — clone for similar segments`,
+      Icon: Sparkles,
+      actionType: "duplicate_subject",
+      actionLabel: "Duplicate campaign",
+    });
+  }
+
+  if (chips.length === 0 && Array.isArray(c.recommendations)) {
+    c.recommendations.slice(0, 2).forEach((r, idx) => {
+      chips.push({
+        id: `backend-rec-${idx}`,
+        priority: "low",
+        text: r,
+        Icon: Info,
+      });
+    });
+  }
+
+  return chips;
+};
+
+const CampaignOptimization = ({
+  optimization,
+  loading,
+  updatedAt,
+  onRefresh,
+  darkMode,
+  onDuplicateById,
+}) => {
   const campaigns = optimization?.campaigns || [];
   const totals = optimization?.totals || {};
+  const totalSent = Number(totals.sent) || 0;
+  const totalOpened = Number(totals.opened) || 0;
+  const totalClicked = Number(totals.clicked) || 0;
+  const totalReplied = Number(totals.replied) || 0;
 
   return (
     <section className="mb-8">
@@ -121,27 +452,30 @@ const CampaignOptimization = ({ optimization, loading, updatedAt, onRefresh, dar
         <div>
           <SectionHeading label="Campaign Optimization" darkMode={darkMode} />
           <p className="-mt-5 text-sm text-slate-500 dark:text-slate-400">
-            Opens, clicks and replies update live as leads interact with your emails.
+            Delivery funnel, tracked opens, clicks and replies update live every 5s.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs text-slate-500">
-          <span className="inline-flex items-center gap-1.5">
+        <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/20 bg-teal-500/10 px-2.5 py-1 font-medium text-teal-700 dark:text-teal-300">
             <span className="h-2 w-2 animate-pulse rounded-full bg-teal-500" />
             Live{updatedAt ? ` · ${updatedAt.toLocaleTimeString()}` : ""}
           </span>
           <button
             type="button"
             onClick={onRefresh}
-            className="rounded-lg border border-slate-200 bg-white/40 px-2 py-1 text-xs font-medium backdrop-blur hover:bg-white/70 dark:border-white/10 dark:bg-white/5 dark:hover:bg-white/10"
+            className="inline-flex items-center gap-1 rounded-xl border border-white/50 bg-white/60 px-2.5 py-1 text-xs font-medium text-slate-700 shadow-sm backdrop-blur-md transition hover:bg-white/90 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/10"
           >
+            <RefreshCw className="h-3 w-3" />
             Refresh
           </button>
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-white/50 bg-white/55 shadow-[0_8px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_8px_32px_rgba(0,0,0,0.35)]">
+      <div className="overflow-hidden rounded-2xl border border-white/60 bg-white/65 shadow-[0_12px_40px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_12px_40px_rgba(0,0,0,0.40)]">
         {loading && campaigns.length === 0 ? (
-          <div className="p-6"><UptoSpinner compact /></div>
+          <div className="p-6">
+            <UptoSpinner compact />
+          </div>
         ) : campaigns.length === 0 ? (
           <p className="py-8 text-center text-sm text-slate-500">
             No campaigns yet. Create one and its performance will show up here.
@@ -149,74 +483,151 @@ const CampaignOptimization = ({ optimization, loading, updatedAt, onRefresh, dar
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-white/40 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-white/5 dark:text-slate-400">
+              <thead className="bg-white/50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-white/[0.05] dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">Campaign</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Progress</th>
-                  <th className="px-4 py-3">Enrolled</th>
-                  <th className="px-4 py-3">Delivered</th>
-                  <th className="px-4 py-3">Open rate</th>
-                  <th className="px-4 py-3">Click rate</th>
-                  <th className="px-4 py-3">Reply rate</th>
-                  <th className="px-4 py-3">Recommendation</th>
+                  <th className="px-4 py-3">Conversion Funnel</th>
+                  <th className="px-4 py-3">Tracked Open Rate</th>
+                  <th className="px-4 py-3">Click Rate</th>
+                  <th className="px-4 py-3">Reply Rate</th>
+                  <th className="px-4 py-3">Recommendations</th>
                 </tr>
               </thead>
               <tbody>
                 {campaigns.map((c) => {
-                  const pct = progressOf(c);
+                  const chips = buildRecommendationChips(c);
                   return (
-                    <tr key={c.campaignId} className="border-t border-slate-200/60 align-top transition-colors hover:bg-white/40 dark:border-white/5 dark:hover:bg-white/5">
-                      <td className="px-4 py-3">
-                        <p className="max-w-[180px] truncate font-semibold text-slate-900 dark:text-white">{c.campaignName}</p>
-                        <p className="text-[11px] text-slate-500">{c.sent} sent</p>
-                      </td>
-                      <td className="px-4 py-3">
-                        <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${STATUS_STYLE[c.status] || STATUS_STYLE.draft}`}>
-                          {c.status}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3">
-                        <div className="min-w-[110px]">
-                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">{pct}%</span>
-                          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/10">
-                            <div className="h-full rounded-full bg-gradient-to-r from-[#00b5ad] to-teal-300 transition-all duration-500" style={{ width: `${pct}%` }} />
-                          </div>
+                    <tr
+                      key={c.campaignId}
+                      className="border-t border-slate-200/60 align-top transition-colors hover:bg-white/50 dark:border-white/10 dark:hover:bg-white/[0.04]"
+                    >
+                      <td className="px-4 py-4">
+                        <p className="max-w-[180px] truncate font-semibold text-slate-900 dark:text-white">
+                          {c.campaignName}
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                              STATUS_STYLE[c.status] || STATUS_STYLE.draft
+                            }`}
+                          >
+                            {c.status}
+                          </span>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            {c.sent} / {c.enrolled} sent
+                          </span>
                         </div>
+                        {c.bounced > 0 && (
+                          <p className="mt-1 text-[11px] font-medium text-rose-500">
+                            {c.bounced} bounced ({c.bounceRate}%)
+                          </p>
+                        )}
                       </td>
-                      <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{c.enrolled}</td>
-                      <td className="px-4 py-3">
-                        <span className="font-semibold text-slate-900 dark:text-white">{c.delivered}</span>
-                        {c.bounced > 0 && <p className="text-[11px] text-rose-500">{c.bounced} bounced ({c.bounceRate}%)</p>}
+
+                      <td className="px-4 py-4">
+                        <CampaignFunnel campaign={c} />
                       </td>
-                      <td className="px-4 py-3"><RateCell rate={c.openRate} count={c.opened} color="bg-teal-500" /></td>
-                      <td className="px-4 py-3"><RateCell rate={c.clickRate} count={c.clicked} color="bg-blue-500" /></td>
-                      <td className="px-4 py-3"><RateCell rate={c.replyRate} count={c.replied} color="bg-emerald-500" /></td>
-                      <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-300">
-                        {c.recommendations?.length ? (
-                          <ul className="max-w-[240px] space-y-1">
-                            {c.recommendations.map((r, i) => (
-                              <li key={i} className="leading-snug">• {r}</li>
-                            ))}
-                          </ul>
+
+                      <td className="px-4 py-4">
+                        <RateDonut
+                          rate={c.openRate}
+                          count={c.opened}
+                          sent={c.sent}
+                          thresholds={{ low: 20, high: 40 }}
+                          emptyLabel="No opens tracked yet"
+                          subLabel="tracked opens"
+                        />
+                      </td>
+
+                      <td className="px-4 py-4">
+                        <RateDonut
+                          rate={c.clickRate}
+                          count={c.clicked}
+                          sent={c.sent}
+                          thresholds={{ low: 5, high: 15 }}
+                          emptyLabel="No clicks tracked yet"
+                          subLabel="link clicks"
+                        />
+                      </td>
+
+                      <td className="px-4 py-4">
+                        <RateDonut
+                          rate={c.replyRate}
+                          count={c.replied}
+                          sent={c.sent}
+                          thresholds={{ low: 3, high: 10 }}
+                          emptyLabel="No replies tracked yet"
+                          subLabel="replies logged"
+                        />
+                      </td>
+
+                      <td className="px-4 py-4">
+                        {chips.length > 0 ? (
+                          <div className="flex max-w-[280px] flex-col gap-2">
+                            {chips.map((chip) => {
+                              const pStyle = PRIORITY_STYLE[chip.priority] || PRIORITY_STYLE.low;
+                              const ChipIcon = chip.Icon;
+                              return (
+                                <div
+                                  key={chip.id}
+                                  className="rounded-xl border border-white/60 bg-white/70 p-2.5 text-xs shadow-sm backdrop-blur-md dark:border-white/10 dark:bg-white/[0.04]"
+                                >
+                                  <div className="flex items-start gap-2">
+                                    <span
+                                      className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${pStyle.badge}`}
+                                    >
+                                      <ChipIcon className="h-3 w-3" />
+                                      {pStyle.label}
+                                    </span>
+                                    <span className="leading-snug text-slate-700 dark:text-slate-200">
+                                      {chip.text}
+                                    </span>
+                                  </div>
+                                  {chip.actionType === "duplicate_subject" && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDuplicateById?.(c.campaignId)}
+                                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-teal-500/30 bg-teal-500/10 px-2.5 py-1 text-[11px] font-semibold text-teal-700 transition hover:bg-teal-500/20 dark:border-teal-400/30 dark:text-teal-300"
+                                    >
+                                      <Copy className="h-3 w-3" />
+                                      {chip.actionLabel}
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
                         ) : (
-                          <span className="text-slate-400">No suggestions</span>
+                          <span className="text-xs text-slate-400">No suggestions yet</span>
                         )}
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
-              <tfoot className="border-t-2 border-slate-200/70 bg-white/40 dark:border-white/10 dark:bg-white/5">
+              <tfoot className="border-t-2 border-slate-200/70 bg-white/50 dark:border-white/10 dark:bg-white/[0.05]">
                 <tr>
-                  <td className="px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500" colSpan={3}>
+                  <td className="px-4 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500">
                     All campaigns ({totals.campaigns ?? campaigns.length})
                   </td>
-                  <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{totals.enrolled ?? 0}</td>
-                  <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{totals.delivered ?? totals.sent ?? 0}</td>
-                  <td className="px-4 py-3 font-semibold text-teal-600 dark:text-teal-400">{totals.openRate ?? 0}%</td>
-                  <td className="px-4 py-3 font-semibold text-blue-600 dark:text-blue-400">{totals.clickRate ?? 0}%</td>
-                  <td className="px-4 py-3 font-semibold text-emerald-600 dark:text-emerald-400">{totals.replyRate ?? 0}%</td>
+                  <td className="px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    {totals.enrolled ?? 0} enrolled · {totals.delivered ?? totalSent} delivered
+                  </td>
+                  <td className="px-4 py-3 text-xs font-semibold text-teal-600 dark:text-teal-400">
+                    {totalSent > 0 && totalOpened > 0
+                      ? `${totals.openRate ?? 0}% tracked opens`
+                      : "No opens tracked yet"}
+                  </td>
+                  <td className="px-4 py-3 text-xs font-semibold text-blue-600 dark:text-blue-400">
+                    {totalSent > 0 && totalClicked > 0
+                      ? `${totals.clickRate ?? 0}% clicks`
+                      : "No clicks tracked yet"}
+                  </td>
+                  <td className="px-4 py-3 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    {totalSent > 0 && totalReplied > 0
+                      ? `${totals.replyRate ?? 0}% replies`
+                      : "No replies tracked yet"}
+                  </td>
                   <td />
                 </tr>
               </tfoot>
@@ -241,17 +652,24 @@ const Campaigns = () => {
   const [editingId, setEditingId] = useState(null);
   const [tags, setTags] = useState([]);
   const [segments, setSegments] = useState([]);
-  const [aiGenerating, setAiGenerating] = useState(false);
-  const [optimization, setOptimization] = useState(() => pageCache.get("campaigns:optimization") || null);
+  const [optimization, setOptimization] = useState(
+    () => pageCache.get("campaigns:optimization") || null
+  );
   const [optimizationLoading, setOptimizationLoading] = useState(false);
   const [optimizationUpdatedAt, setOptimizationUpdatedAt] = useState(null);
   const [expandedId, setExpandedId] = useState(null);
   const [leadsByCampaign, setLeadsByCampaign] = useState({});
   const [loadingLeads, setLoadingLeads] = useState(false);
-  const [leadPage, setLeadPage] = useState(0); // 5 leads per page in the View leads drawer
+  const [leadPage, setLeadPage] = useState(0);
 
-  const optimizationById = new Map(
-    (optimization?.campaigns || []).map((c) => [c.campaignId, c])
+  // Filter, search & sort states for Your Campaigns (preserved across 5s live refresh)
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("newest");
+
+  const optimizationById = useMemo(
+    () => new Map((optimization?.campaigns || []).map((c) => [c.campaignId, c])),
+    [optimization]
   );
 
   const toLocalDateTimeInput = (value) => {
@@ -259,7 +677,9 @@ const Campaigns = () => {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "";
     const pad = (n) => String(n).padStart(2, "0");
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
+      date.getHours()
+    )}:${pad(date.getMinutes())}`;
   };
 
   const [draft, setDraft] = useState({
@@ -297,32 +717,36 @@ const Campaigns = () => {
       const res = await campaignService.list({ limit: 100 });
       const campaignList = res?.items || res || [];
       pageCache.set("campaigns:list", campaignList);
-      setItems(campaignList);
+      setItems((prev) => {
+        const nextJson = JSON.stringify(campaignList);
+        return JSON.stringify(prev) === nextJson ? prev : campaignList;
+      });
       setError(null);
-
-      if (expandedId && !campaignList.some((c) => c.id === expandedId)) {
-        setExpandedId(null);
-      }
     } catch (e) {
-      setError(e?.message || "Failed to load");
+      if (!silent) setError(e?.message || "Failed to load");
     } finally {
       if (!silent) setLoading(false);
     }
   };
-const loadOptimization = async (silent = false) => {
-  if (!silent) setOptimizationLoading(true);
 
-  try {
-    const result = await campaignService.optimization();
-    pageCache.set("campaigns:optimization", result);
-    setOptimization(result);
-    setOptimizationUpdatedAt(new Date());
-  } catch (e) {
-    console.error("Failed to load campaign optimization:", e);
-  } finally {
-    if (!silent) setOptimizationLoading(false);
-  }
-};
+  const loadOptimization = async (silent = false) => {
+    if (!silent) setOptimizationLoading(true);
+
+    try {
+      const result = await campaignService.optimization();
+      pageCache.set("campaigns:optimization", result);
+      setOptimization((prev) => {
+        const nextJson = JSON.stringify(result);
+        return JSON.stringify(prev) === nextJson ? prev : result;
+      });
+      setOptimizationUpdatedAt(new Date());
+    } catch (e) {
+      console.error("Failed to load campaign optimization:", e);
+    } finally {
+      if (!silent) setOptimizationLoading(false);
+    }
+  };
+
   useEffect(() => {
     load(!!pageCache.get("campaigns:list"));
     loadMetaData();
@@ -336,7 +760,7 @@ const loadOptimization = async (silent = false) => {
     return () => clearInterval(interval);
   }, []);
 
-  // Poll leads for running/completed campaigns
+  // Poll leads for running/completed campaigns without flickering
   useEffect(() => {
     if (expandedId === null) return;
 
@@ -351,10 +775,16 @@ const loadOptimization = async (silent = false) => {
       try {
         const data = await campaignService.getLeads(expandedId);
         if (isMounted) {
-          setLeadsByCampaign((prev) => ({
-            ...prev,
-            [expandedId]: data?.leads || [],
-          }));
+          const nextLeads = data?.leads || [];
+          setLeadsByCampaign((prev) => {
+            if (JSON.stringify(prev[expandedId]) === JSON.stringify(nextLeads)) {
+              return prev;
+            }
+            return {
+              ...prev,
+              [expandedId]: nextLeads,
+            };
+          });
         }
       } catch (err) {
         if (
@@ -404,70 +834,6 @@ const loadOptimization = async (silent = false) => {
       });
     }
   };
-  const handleGenerateAIEmail = async (index) => {
-  const step = draft.steps[index];
-
-  if (!draft.name.trim() && !step.body.trim()) {
-    toast.error("Add a campaign name or email context first.");
-    return;
-  }
-
-  setAiGenerating(true);
-
-  try {
-    const result = await campaignService.generateEmail({
-      purpose: draft.name || "Create a B2B sales outreach email",
-      context: step.body || "",
-      tone: "professional",
-    });
-
-    const steps = [...draft.steps];
-    steps[index] = {
-      ...steps[index],
-      subject: result.subject || steps[index].subject,
-      body: result.body || steps[index].body,
-    };
-
-    setDraft({ ...draft, steps });
-    toast.success("AI email generated");
-  } catch (err) {
-    console.error("AI email generation failed:", err);
-    toast.error(err?.message || "Failed to generate AI email");
-  } finally {
-    setAiGenerating(false);
-  }
-};
-  const renderAudienceLabel = (aud) => {
-    if (!aud || aud === "all") return "All Leads";
-
-    let audienceObj = aud;
-    if (typeof aud === "string") {
-      try {
-        audienceObj = JSON.parse(aud);
-      } catch (_) {
-        return aud;
-      }
-    }
-
-    if (audienceObj?.type === "all") return "All Leads";
-
-    if (audienceObj?.type === "tag") {
-      const tag = tags.find((t) => t.id === Number(audienceObj.tagId));
-      return tag ? `Tag: ${tag.name}` : `Tag #${audienceObj.tagId}`;
-    }
-
-    if (audienceObj?.type === "status") {
-      const matchedStatus = LEAD_STATUS_OPTIONS.find((s) => s.value === audienceObj.status);
-      return `Status: ${matchedStatus ? matchedStatus.label : audienceObj.status}`;
-    }
-
-    if (audienceObj?.type === "segment") {
-      const seg = segments.find((s) => s.id === Number(audienceObj.savedSearchId));
-      return seg ? `Segment: ${seg.name}` : `Segment #${audienceObj.savedSearchId}`;
-    }
-
-    return "All Leads";
-  };
 
   const resetDraft = () => {
     setDraft({
@@ -498,9 +864,10 @@ const loadOptimization = async (silent = false) => {
     }
 
     try {
-      // draft.schedule is "YYYY-MM-DDTHH:mm" (date and time), local time of the browser.
-      // A date-only value (old data) falls back to the first step's time.
-      const full = draft.schedule.length > 10 ? draft.schedule : `${draft.schedule}T${draft.steps?.[0]?.time || "10:00"}`;
+      const full =
+        draft.schedule.length > 10
+          ? draft.schedule
+          : `${draft.schedule}T${draft.steps?.[0]?.time || "10:00"}`;
       const when = new Date(full);
       if (Number.isNaN(when.getTime())) {
         toast.error("Please enter a valid start date and time.");
@@ -510,7 +877,9 @@ const loadOptimization = async (silent = false) => {
         toast.error("Start time must be in the future.");
         return;
       }
-      const steps = (draft.steps || []).map((st, i) => (i === 0 ? { ...st, time: full.slice(11, 16) } : st));
+      const steps = (draft.steps || []).map((st, i) =>
+        i === 0 ? { ...st, time: full.slice(11, 16) } : st
+      );
 
       const payload = {
         ...draft,
@@ -586,7 +955,6 @@ const loadOptimization = async (silent = false) => {
     }
   };
 
-  // Fixed toggleLeads: Scheduled state me previewAudience se leads laata hai, running me actual getLeads se
   const toggleLeads = async (campaignId) => {
     if (expandedId === campaignId) {
       setExpandedId(null);
@@ -599,7 +967,6 @@ const loadOptimization = async (silent = false) => {
     setLoadingLeads(true);
 
     try {
-      // Agar campaign scheduled hai, toh audience preview call karke expected leads display karein
       if (campaign?.conditions?.status === "scheduled" && !campaign.active) {
         const aud = campaign.conditions?.audience || { type: "all" };
         const res = await campaignService.previewAudience(aud);
@@ -613,7 +980,6 @@ const loadOptimization = async (silent = false) => {
           [campaignId]: leadsList,
         }));
       } else {
-        // Running/Completed me DB sequence enrollments fetch karein
         const data = await campaignService.getLeads(campaignId);
         setLeadsByCampaign((prev) => ({
           ...prev,
@@ -657,6 +1023,15 @@ const loadOptimization = async (silent = false) => {
   const handleDuplicate = (campaign) => {
     setDuplicateCampaign(campaign);
     setShowStudio(true);
+  };
+
+  const handleDuplicateById = (campaignId) => {
+    const found = items.find((item) => item.id === campaignId);
+    if (!found) {
+      toast.error("Campaign details are still loading. Try again in a moment.");
+      return;
+    }
+    handleDuplicate(found);
   };
 
   const getStatusBadge = (c) => {
@@ -710,6 +1085,50 @@ const loadOptimization = async (silent = false) => {
     );
   };
 
+  // Counts per status tab
+  const statusCounts = useMemo(() => {
+    const counts = { all: items.length, running: 0, scheduled: 0, completed: 0, paused: 0 };
+    items.forEach((c) => {
+      const key = getCampaignStatusKey(c);
+      if (counts[key] !== undefined) counts[key] += 1;
+    });
+    return counts;
+  }, [items]);
+
+  // Filtered and sorted campaigns list (preserved cleanly during 5s polling)
+  const filteredItems = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return items
+      .filter((c) => {
+        if (statusFilter !== "all" && getCampaignStatusKey(c) !== statusFilter) {
+          return false;
+        }
+        if (q && !(c.name || "").toLowerCase().includes(q)) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (sortBy === "name") {
+          return (a.name || "").localeCompare(b.name || "");
+        }
+        if (sortBy === "schedule") {
+          const sa = a.conditions?.schedule ? new Date(a.conditions.schedule).getTime() : Infinity;
+          const sb = b.conditions?.schedule ? new Date(b.conditions.schedule).getTime() : Infinity;
+          return sa - sb;
+        }
+        if (sortBy === "enrolled") {
+          const ea =
+            optimizationById.get(a.id)?.enrolled ?? a.expectedLeads ?? 0;
+          const eb =
+            optimizationById.get(b.id)?.enrolled ?? b.expectedLeads ?? 0;
+          return eb - ea;
+        }
+        // Default: newest first
+        return (b.id || 0) - (a.id || 0);
+      });
+  }, [items, statusFilter, searchQuery, sortBy, optimizationById]);
+
   const noCampaigns = !loading && !error && items.length === 0;
 
   return (
@@ -744,6 +1163,7 @@ const loadOptimization = async (silent = false) => {
           </div>
         }
       />
+
       {noCampaigns && (
         <div className="mb-8 flex flex-col items-center rounded-2xl border border-white/50 bg-white/55 px-6 py-16 text-center shadow-[0_8px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04]">
           <span className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-teal-500/10 text-teal-500">
@@ -767,50 +1187,59 @@ const loadOptimization = async (silent = false) => {
       )}
 
       {!noCampaigns && (
-      <>
-      <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-2xl p-4 border border-white/50 bg-white/55 shadow-[0_8px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_8px_32px_rgba(0,0,0,0.35)]">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-              Total Campaigns
-            </span>
-            <p className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              {items.length}
-            </p>
-          </div>
-          <div className="rounded-2xl p-4 border border-white/50 bg-white/55 shadow-[0_8px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_8px_32px_rgba(0,0,0,0.35)]">
-            <span className="text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
-              Running
-            </span>
-            <p className="mt-1 text-2xl font-bold tracking-tight text-teal-600 dark:text-teal-400">
-              {items.filter((c) => c.active).length}
-            </p>
-          </div>
-          <div className="rounded-2xl p-4 border border-white/50 bg-white/55 shadow-[0_8px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_8px_32px_rgba(0,0,0,0.35)]">
-            <span className="text-xs font-semibold uppercase tracking-wider text-blue-500">
-              Scheduled
-            </span>
-            <p className="mt-1 text-2xl font-bold tracking-tight text-blue-500">
-              {items.filter((c) => c.conditions?.status === "scheduled" && !c.active).length}
-            </p>
-          </div>
-          <div className="rounded-2xl p-4 border border-white/50 bg-white/55 shadow-[0_8px_32px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_8px_32px_rgba(0,0,0,0.35)]">
-            <span className="text-xs font-semibold uppercase tracking-wider text-emerald-500">
-              Completed
-            </span>
-            <p className="mt-1 text-2xl font-bold tracking-tight text-emerald-500">
-              {items.filter((c) => c.conditions?.status === "completed").length}
-            </p>
-          </div>
-        </div>
+        <>
+          {/* Summary Stat Cards with CSS Glass Depth & Hover Lift */}
+          <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="group relative overflow-hidden rounded-2xl border border-white/60 bg-gradient-to-br from-white/75 to-white/45 p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(15,23,42,0.14)] dark:border-white/10 dark:from-white/[0.07] dark:to-white/[0.02] dark:shadow-[0_10px_30px_rgba(0,0,0,0.35)]">
+              <div className="pointer-events-none absolute -right-6 -top-6 h-20 w-20 rounded-full bg-slate-400/10 blur-xl transition-transform duration-300 group-hover:scale-125" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Total Campaigns
+              </span>
+              <p className="mt-1 text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                {items.length}
+              </p>
+            </div>
 
-      <CampaignOptimization
-        optimization={optimization}
-        loading={optimizationLoading}
-        updatedAt={optimizationUpdatedAt}
-        onRefresh={() => loadOptimization(true)}
-        darkMode={darkMode}
-      />
-      </>
+            <div className="group relative overflow-hidden rounded-2xl border border-white/60 bg-gradient-to-br from-teal-500/10 via-white/70 to-white/45 p-4 shadow-[0_10px_30px_rgba(20,184,166,0.10)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(20,184,166,0.20)] dark:border-teal-400/20 dark:from-teal-500/15 dark:via-white/[0.05] dark:to-white/[0.02]">
+              <div className="pointer-events-none absolute -right-6 -top-6 h-20 w-20 rounded-full bg-teal-400/20 blur-xl transition-transform duration-300 group-hover:scale-125" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+                Running
+              </span>
+              <p className="mt-1 text-2xl font-bold tracking-tight text-teal-600 dark:text-teal-400">
+                {statusCounts.running}
+              </p>
+            </div>
+
+            <div className="group relative overflow-hidden rounded-2xl border border-white/60 bg-gradient-to-br from-blue-500/10 via-white/70 to-white/45 p-4 shadow-[0_10px_30px_rgba(59,130,246,0.10)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(59,130,246,0.20)] dark:border-blue-400/20 dark:from-blue-500/15 dark:via-white/[0.05] dark:to-white/[0.02]">
+              <div className="pointer-events-none absolute -right-6 -top-6 h-20 w-20 rounded-full bg-blue-400/20 blur-xl transition-transform duration-300 group-hover:scale-125" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                Scheduled
+              </span>
+              <p className="mt-1 text-2xl font-bold tracking-tight text-blue-600 dark:text-blue-400">
+                {statusCounts.scheduled}
+              </p>
+            </div>
+
+            <div className="group relative overflow-hidden rounded-2xl border border-white/60 bg-gradient-to-br from-emerald-500/10 via-white/70 to-white/45 p-4 shadow-[0_10px_30px_rgba(16,185,129,0.10)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(16,185,129,0.20)] dark:border-emerald-400/20 dark:from-emerald-500/15 dark:via-white/[0.05] dark:to-white/[0.02]">
+              <div className="pointer-events-none absolute -right-6 -top-6 h-20 w-20 rounded-full bg-emerald-400/20 blur-xl transition-transform duration-300 group-hover:scale-125" />
+              <span className="text-xs font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                Completed
+              </span>
+              <p className="mt-1 text-2xl font-bold tracking-tight text-emerald-600 dark:text-emerald-400">
+                {statusCounts.completed}
+              </p>
+            </div>
+          </div>
+
+          <CampaignOptimization
+            optimization={optimization}
+            loading={optimizationLoading}
+            updatedAt={optimizationUpdatedAt}
+            onRefresh={() => loadOptimization(true)}
+            darkMode={darkMode}
+            onDuplicateById={handleDuplicateById}
+          />
+        </>
       )}
 
       {showStudio && (
@@ -820,18 +1249,86 @@ const loadOptimization = async (silent = false) => {
             setShowStudio(false);
             setDuplicateCampaign(null);
           }}
-          onSaved={() => load()}
+          onSaved={() => {
+            load();
+            loadOptimization(true);
+          }}
         />
       )}
 
       <div className="w-full space-y-4">
         <section className={noCampaigns ? "hidden" : ""}>
-          <div className="mb-3 flex items-end justify-between gap-3">
+          <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
             <SectionHeading label="Your Campaigns" darkMode={darkMode} />
-            <span className="mb-7 text-xs text-slate-500">{items.length} total</span>
+            <span className="mb-7 text-xs text-slate-500 dark:text-slate-400">
+              Showing {filteredItems.length} of {items.length}
+            </span>
           </div>
 
-          <div className="overflow-hidden rounded-2xl GLASS">
+          {/* Filter Tabs, Search Input & Sort Controls */}
+          <div className="mb-4 flex flex-col gap-3 rounded-2xl border border-white/60 bg-white/60 p-3.5 shadow-[0_8px_28px_rgba(15,23,42,0.06)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] lg:flex-row lg:items-center lg:justify-between">
+            {/* Status Filter Tabs */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {FILTER_TABS.map((tab) => {
+                const active = statusFilter === tab.id;
+                const count = statusCounts[tab.id] ?? 0;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
+                      active
+                        ? "bg-gradient-to-r from-teal-600 to-teal-500 text-white shadow-md shadow-teal-500/20"
+                        : "border border-white/60 bg-white/60 text-slate-600 hover:bg-white/90 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:bg-white/10"
+                    }`}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.2 text-[10px] font-bold ${
+                        active
+                          ? "bg-white/20 text-white"
+                          : "bg-slate-200/80 text-slate-700 dark:bg-white/10 dark:text-slate-300"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Search & Sort */}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative min-w-[210px]">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search campaigns…"
+                  className="w-full rounded-xl border border-slate-200/80 bg-white/80 py-1.5 pl-8 pr-3 text-xs text-slate-800 outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-100 dark:placeholder:text-slate-400"
+                />
+              </div>
+
+              <div className="relative flex items-center">
+                <ArrowUpDown className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-slate-400" />
+                <select
+                  aria-label="Sort campaigns"
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value)}
+                  className="rounded-xl border border-slate-200/80 bg-white/80 py-1.5 pl-8 pr-3 text-xs font-medium text-slate-700 outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200"
+                >
+                  <option value="newest">Sort: Newest</option>
+                  <option value="schedule">Sort: Schedule time</option>
+                  <option value="enrolled">Sort: Most enrolled</option>
+                  <option value="name">Sort: Name (A–Z)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-white/60 bg-white/65 shadow-[0_12px_40px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_12px_40px_rgba(0,0,0,0.40)]">
             {loading && (
               <div className="p-8">
                 <UptoSpinner />
@@ -854,237 +1351,388 @@ const loadOptimization = async (silent = false) => {
               </div>
             )}
 
-            {!loading && !error && items.length > 0 && (
+            {!loading && !error && items.length > 0 && filteredItems.length === 0 && (
+              <div className="p-8 text-center">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                  No campaigns match your current filter or search.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStatusFilter("all");
+                    setSearchQuery("");
+                  }}
+                  className="mt-2 text-xs font-semibold text-teal-600 hover:underline dark:text-teal-400"
+                >
+                  Reset filters
+                </button>
+              </div>
+            )}
+
+            {!loading && !error && filteredItems.length > 0 && (
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
-                  <thead className="bg-white/40 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-white/5 dark:text-slate-400">
+                  <thead className="bg-white/50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:bg-white/[0.05] dark:text-slate-400">
                     <tr>
                       <th className="px-4 py-3">Campaign</th>
                       <th className="px-4 py-3">Status</th>
-                      <th className="px-4 py-3">Schedule</th>
-                      <th className="px-4 py-3">Enrolled</th>
+                      <th className="px-4 py-3">Progress</th>
+                      <th className="px-4 py-3">Sent / Enrolled</th>
+                      <th className="px-4 py-3">Schedule / Next Send</th>
                       <th className="px-4 py-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {items.map((c) => (
-                      <React.Fragment key={c.id}>
-                        <tr className="border-t border-slate-200/60 transition-colors hover:bg-white/40 dark:border-white/5 dark:hover:bg-white/5">
-                          <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">{c.name}</td>
-                          <td className="px-4 py-3">{getStatusBadge(c)}</td>
-                          <td className="px-4 py-3 text-slate-600 dark:text-slate-300">
-                            {c.conditions?.schedule
-                              ? new Date(c.conditions.schedule).toLocaleString(undefined, {
-                                  month: "short",
-                                  day: "numeric",
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                })
-                              : "No schedule"}
-                          </td>
-                          <td className="px-4 py-3 font-medium text-teal-600 dark:text-teal-400">
-                            {(() => {
-                              const enrolled = optimizationById.get(c.id)?.enrolled ?? 0;
-                              return enrolled > 0 || !(c.conditions?.status === "scheduled" && !c.active)
-                                ? `${enrolled} enrolled`
-                                : `${c.expectedLeads ?? 0} expected`;
-                            })()}
-                          </td>
-                          <td className="px-4 py-3">
-                          <div className="flex flex-wrap items-center justify-end gap-2">
-                      {c.conditions?.status === "paused" ? (
-                        <>
-                          <UptoButton
-                            variant="ghost"
-                            className="text-xs h-8 px-2.5 text-teal-600 dark:text-teal-400"
-                            onClick={() => handleResume(c.id)}
-                          >
-                            <Play className="h-3.5 w-3.5 mr-1" /> Resume
-                          </UptoButton>
-                          <UptoButton
-                            variant="secondary"
-                            className="text-xs h-8 px-2.5"
-                            onClick={() => handleStop(c.id)}
-                          >
-                            <Square className="h-3 w-3 mr-1 text-slate-500" /> Stop
-                          </UptoButton>
-                        </>
-                      ) : !c.active && c.conditions?.status === "scheduled" ? null : c.conditions?.status === "error" ? (
-                        <span className="text-xs font-medium text-rose-500 px-2">
-                          Needs Reconfiguration
-                        </span>
-                      ) : !c.active &&
-                        c.conditions?.status !== "completed" &&
-                        c.conditions?.status !== "cancelled" ? (
-                        <UptoButton
-                          variant="secondary"
-                          className="text-xs h-8 px-2.5 text-teal-600 hover:text-teal-700"
-                          onClick={() => handleLaunch(c.id)}
-                        >
-                          <Play className="h-3.5 w-3.5 mr-1" /> Schedule
-                        </UptoButton>
-                      ) : c.active ? (
-                        <>
-                          <UptoButton
-                            variant="secondary"
-                            className="text-xs h-8 px-2.5"
-                            onClick={() => handlePause(c.id)}
-                          >
-                            <Pause className="h-3.5 w-3.5 mr-1 text-amber-500" /> Pause
-                          </UptoButton>
-                          <UptoButton
-                            variant="secondary"
-                            className="text-xs h-8 px-2.5"
-                            onClick={() => handleStop(c.id)}
-                          >
-                            <Square className="h-3 w-3 mr-1 text-rose-500" /> Stop
-                          </UptoButton>
-                        </>
-                      ) : null}
+                    {filteredItems.map((c) => {
+                      const opt = optimizationById.get(c.id);
+                      const statusKey = getCampaignStatusKey(c);
+                      const pct = opt
+                        ? progressOf(opt)
+                        : statusKey === "completed"
+                        ? 100
+                        : 0;
+                      const enrolled = opt?.enrolled ?? 0;
+                      const sent = opt?.sent ?? 0;
+                      const isScheduledOnly = statusKey === "scheduled";
 
-                      <button
-                        type="button"
-                        onClick={() => toggleLeads(c.id)}
-                        className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors ${
-                          expandedId === c.id
-                            ? "border-teal-500 bg-teal-500/10 text-teal-600 dark:text-teal-400"
-                            : "border-slate-200 text-slate-600 hover:border-teal-500 hover:text-teal-600 dark:border-slate-700 dark:text-slate-300 dark:hover:text-teal-400"
-                        }`}
-                      >
-                        <Users className="h-3.5 w-3.5" />
-                        {expandedId === c.id ? "Hide leads" : "View leads"}
-                        {expandedId === c.id ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDuplicate(c)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-teal-600 dark:hover:text-teal-400 hover:border-teal-500 transition-colors"
-                        title="Duplicate Campaign"
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleEdit(c)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-teal-600 dark:hover:text-teal-400 hover:border-teal-500 transition-colors"
-                        title="Edit Campaign"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(c.id)}
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-rose-600 hover:border-rose-500 transition-colors"
-                        title="Delete Campaign"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                          </td>
-                        </tr>
-
-                        {c.conditions?.status === "error" && c.conditions?.lastError && (
-                          <tr className="border-t border-slate-200/60 dark:border-white/5">
-                            <td colSpan={5} className="px-4 py-3">
-                              <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-rose-300">
-                                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
-                                <div>
-                                  <span className="font-semibold">Activation error: </span>
-                                  <span>{c.conditions.lastError}</span>
-                                </div>
-                              </div>
+                      return (
+                        <React.Fragment key={c.id}>
+                          <tr className="border-t border-slate-200/60 transition-colors hover:bg-white/50 dark:border-white/10 dark:hover:bg-white/[0.04]">
+                            <td className="px-4 py-3.5 font-semibold text-slate-900 dark:text-white">
+                              <p className="max-w-[200px] truncate">{c.name}</p>
                             </td>
-                          </tr>
-                        )}
 
-                        {expandedId === c.id && (
-                          <tr className="border-t border-slate-200/60 dark:border-white/5">
-                            <td colSpan={5} className="bg-white/30 px-4 py-4 dark:bg-white/[0.03]">
-                              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                                <span className="font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                                  Campaign leads{leadsByCampaign[c.id] ? ` · ${leadsByCampaign[c.id].length}` : ""}
-                                </span>
-                                <span className="text-[11px] text-slate-500">
-                                  {c.conditions?.status === "scheduled" && !c.active ? "Targeted audience (not sent yet)" : "Live delivery status"}
-                                </span>
-                              </div>
+                            <td className="px-4 py-3.5">{getStatusBadge(c)}</td>
 
-                              {leadsByCampaign[c.id]?.length ? (() => {
-                                const all = leadsByCampaign[c.id];
-                                const pages = Math.max(1, Math.ceil(all.length / LEADS_PER_PAGE));
-                                const page = Math.min(leadPage, pages - 1);
-                                const slice = all.slice(page * LEADS_PER_PAGE, (page + 1) * LEADS_PER_PAGE);
-                                const fmt = (v) =>
-                                  new Date(v).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-                                return (
-                                  <>
-                                    <div className="overflow-hidden rounded-xl border border-slate-200/60 dark:border-white/10">
-                                      <table className="w-full text-xs">
-                                        <thead className="bg-white/40 text-left font-semibold uppercase tracking-wide text-slate-500 dark:bg-white/5 dark:text-slate-400">
-                                          <tr>
-                                            <th className="px-3 py-2.5">Lead name</th>
-                                            <th className="px-3 py-2.5">Email</th>
-                                            <th className="px-3 py-2.5">Sent</th>
-                                            <th className="px-3 py-2.5">Sent at</th>
-                                            <th className="px-3 py-2.5">Status</th>
-                                          </tr>
-                                        </thead>
-                                        <tbody>
-                                          {slice.map((l) => {
-                                            const st = l.enrollmentStatus || "SCHEDULED";
-                                            const failed = st === "FAILED" || st === "BOUNCED";
-                                            const sent = (l.emailsSent || 0) > 0;
-                                            const stLabel = { COMPLETED: "Completed", ACTIVE: "Running", SCHEDULED: "Scheduled", FAILED: "Failed", BOUNCED: "Bounced" }[st] || st;
-                                            const stCls = st === "COMPLETED" ? STATUS_STYLE.completed : st === "ACTIVE" ? STATUS_STYLE.running : failed ? STATUS_STYLE.stopped : st === "SCHEDULED" ? STATUS_STYLE.scheduled : STATUS_STYLE.draft;
-                                            return (
-                                              <tr key={l.enrollmentId || l.id} className="border-t border-slate-200/50 dark:border-white/5">
-                                                <td className="px-3 py-2.5">
-                                                  <p className="font-semibold text-slate-900 dark:text-white">{l.name || "—"}</p>
-                                                  <p className="text-[11px] text-slate-500">{l.companyName || "No company"}</p>
-                                                </td>
-                                                <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">{l.email}</td>
-                                                <td className="px-3 py-2.5">
-                                                  <span className={`rounded-full border px-2 py-0.5 font-semibold ${sent ? STATUS_STYLE.completed : failed ? STATUS_STYLE.stopped : STATUS_STYLE.draft}`}>
-                                                    {sent ? `Sent${l.emailsSent > 1 ? ` (${l.emailsSent})` : ""}` : failed ? "Failed" : "Not sent"}
-                                                  </span>
-                                                </td>
-                                                <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">{sent && l.lastSentAt ? fmt(l.lastSentAt) : "—"}</td>
-                                                <td className="px-3 py-2.5">
-                                                  <span className={`rounded-full border px-2 py-0.5 font-semibold ${stCls}`}>{stLabel}</span>
-                                                </td>
-                                              </tr>
-                                            );
-                                          })}
-                                        </tbody>
-                                      </table>
-                                    </div>
-                                    <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
-                                      <span>
-                                        {page * LEADS_PER_PAGE + 1}–{page * LEADS_PER_PAGE + slice.length} of {all.length}
-                                      </span>
-                                      <div className="flex items-center gap-2">
-                                        <button type="button" disabled={page === 0} onClick={() => setLeadPage(page - 1)} className="rounded-lg border border-slate-200 px-3 py-1 font-medium disabled:opacity-40 dark:border-white/10">
-                                          Previous
-                                        </button>
-                                        <span>Page {page + 1} / {pages}</span>
-                                        <button type="button" disabled={page >= pages - 1} onClick={() => setLeadPage(page + 1)} className="rounded-lg border border-slate-200 px-3 py-1 font-medium disabled:opacity-40 dark:border-white/10">
-                                          Next
-                                        </button>
-                                      </div>
-                                    </div>
-                                  </>
-                                );
-                              })() : loadingLeads ? (
-                                <UptoSpinner compact label="Loading leads..." />
+                            <td className="px-4 py-3.5">
+                              <ProgressRing percent={pct} statusKey={statusKey} />
+                            </td>
+
+                            <td className="px-4 py-3.5">
+                              {enrolled > 0 || !isScheduledOnly ? (
+                                <div className="text-xs">
+                                  <span className="font-bold text-slate-900 dark:text-white">
+                                    {sent}
+                                  </span>
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    {" "}
+                                    / {enrolled} sent
+                                  </span>
+                                </div>
                               ) : (
-                                <p className="py-2 text-xs text-slate-500">No leads found for this campaign.</p>
+                                <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
+                                  0 / {c.expectedLeads ?? 0} expected
+                                </span>
                               )}
                             </td>
+
+                            <td className="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300">
+                              {c.conditions?.schedule ? (
+                                <div>
+                                  <p className="font-medium text-slate-800 dark:text-slate-200">
+                                    {new Date(c.conditions.schedule).toLocaleString(undefined, {
+                                      month: "short",
+                                      day: "numeric",
+                                      hour: "2-digit",
+                                      minute: "2-digit",
+                                    })}
+                                  </p>
+                                  {isScheduledOnly && (
+                                    <p className="text-[11px] text-blue-600 dark:text-blue-400">
+                                      Next send window
+                                    </p>
+                                  )}
+                                </div>
+                              ) : (
+                                "No schedule"
+                              )}
+                            </td>
+
+                            <td className="px-4 py-3.5">
+                              <div className="flex flex-wrap items-center justify-end gap-2">
+                                {c.conditions?.status === "paused" ? (
+                                  <>
+                                    <UptoButton
+                                      variant="ghost"
+                                      className="text-xs h-8 px-2.5 text-teal-600 dark:text-teal-400"
+                                      onClick={() => handleResume(c.id)}
+                                    >
+                                      <Play className="h-3.5 w-3.5 mr-1" /> Resume
+                                    </UptoButton>
+                                    <UptoButton
+                                      variant="secondary"
+                                      className="text-xs h-8 px-2.5"
+                                      onClick={() => handleStop(c.id)}
+                                    >
+                                      <Square className="h-3 w-3 mr-1 text-slate-500" /> Stop
+                                    </UptoButton>
+                                  </>
+                                ) : !c.active && c.conditions?.status === "scheduled" ? null : c
+                                    .conditions?.status === "error" ? (
+                                  <span className="text-xs font-medium text-rose-500 px-2">
+                                    Needs Reconfiguration
+                                  </span>
+                                ) : !c.active &&
+                                  c.conditions?.status !== "completed" &&
+                                  c.conditions?.status !== "cancelled" ? (
+                                  <UptoButton
+                                    variant="secondary"
+                                    className="text-xs h-8 px-2.5 text-teal-600 hover:text-teal-700"
+                                    onClick={() => handleLaunch(c.id)}
+                                  >
+                                    <Play className="h-3.5 w-3.5 mr-1" /> Schedule
+                                  </UptoButton>
+                                ) : c.active ? (
+                                  <>
+                                    <UptoButton
+                                      variant="secondary"
+                                      className="text-xs h-8 px-2.5"
+                                      onClick={() => handlePause(c.id)}
+                                    >
+                                      <Pause className="h-3.5 w-3.5 mr-1 text-amber-500" /> Pause
+                                    </UptoButton>
+                                    <UptoButton
+                                      variant="secondary"
+                                      className="text-xs h-8 px-2.5"
+                                      onClick={() => handleStop(c.id)}
+                                    >
+                                      <Square className="h-3 w-3 mr-1 text-rose-500" /> Stop
+                                    </UptoButton>
+                                  </>
+                                ) : null}
+
+                                <button
+                                  type="button"
+                                  onClick={() => toggleLeads(c.id)}
+                                  className={`inline-flex h-8 items-center gap-1.5 rounded-full border px-3.5 text-xs font-medium transition-colors ${
+                                    expandedId === c.id
+                                      ? "border-teal-500 bg-teal-500/10 text-teal-600 dark:text-teal-400"
+                                      : "border-slate-200/80 bg-white/60 text-slate-600 hover:border-teal-500 hover:text-teal-600 dark:border-white/10 dark:bg-white/[0.04] dark:text-slate-300 dark:hover:text-teal-400"
+                                  }`}
+                                >
+                                  <Users className="h-3.5 w-3.5" />
+                                  {expandedId === c.id ? "Hide leads" : "View leads"}
+                                  {expandedId === c.id ? (
+                                    <ChevronUp className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <ChevronDown className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleDuplicate(c)}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-slate-500 transition-colors hover:border-teal-500 hover:text-teal-600 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300 dark:hover:text-teal-400"
+                                  title="Duplicate Campaign"
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleEdit(c)}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-slate-500 transition-colors hover:border-teal-500 hover:text-teal-600 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300 dark:hover:text-teal-400"
+                                  title="Edit Campaign"
+                                >
+                                  <Edit2 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(c.id)}
+                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-slate-500 transition-colors hover:border-rose-500 hover:text-rose-600 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300"
+                                  title="Delete Campaign"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
                           </tr>
-                        )}
-                      </React.Fragment>
-                    ))}
+
+                          {c.conditions?.status === "error" && c.conditions?.lastError && (
+                            <tr className="border-t border-slate-200/60 dark:border-white/5">
+                              <td colSpan={6} className="px-4 py-3">
+                                <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50/80 p-3 text-xs text-rose-700 dark:border-rose-900/50 dark:bg-rose-950/20 dark:text-rose-300">
+                                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-500" />
+                                  <div>
+                                    <span className="font-semibold">Activation error: </span>
+                                    <span>{c.conditions.lastError}</span>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+
+                          {expandedId === c.id && (
+                            <tr className="border-t border-slate-200/60 dark:border-white/5">
+                              <td colSpan={6} className="bg-white/30 px-4 py-4 dark:bg-white/[0.03]">
+                                <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+                                  <span className="font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                                    Campaign leads
+                                    {leadsByCampaign[c.id]
+                                      ? ` · ${leadsByCampaign[c.id].length}`
+                                      : ""}
+                                  </span>
+                                  <span className="text-[11px] text-slate-500">
+                                    {c.conditions?.status === "scheduled" && !c.active
+                                      ? "Targeted audience (not sent yet)"
+                                      : "Live delivery status"}
+                                  </span>
+                                </div>
+
+                                {leadsByCampaign[c.id]?.length ? (
+                                  (() => {
+                                    const all = leadsByCampaign[c.id];
+                                    const pages = Math.max(
+                                      1,
+                                      Math.ceil(all.length / LEADS_PER_PAGE)
+                                    );
+                                    const page = Math.min(leadPage, pages - 1);
+                                    const slice = all.slice(
+                                      page * LEADS_PER_PAGE,
+                                      (page + 1) * LEADS_PER_PAGE
+                                    );
+                                    const fmt = (v) =>
+                                      new Date(v).toLocaleString(undefined, {
+                                        month: "short",
+                                        day: "numeric",
+                                        hour: "2-digit",
+                                        minute: "2-digit",
+                                      });
+                                    return (
+                                      <>
+                                        <div className="overflow-hidden rounded-xl border border-slate-200/60 dark:border-white/10">
+                                          <table className="w-full text-xs">
+                                            <thead className="bg-white/40 text-left font-semibold uppercase tracking-wide text-slate-500 dark:bg-white/5 dark:text-slate-400">
+                                              <tr>
+                                                <th className="px-3 py-2.5">Lead name</th>
+                                                <th className="px-3 py-2.5">Email</th>
+                                                <th className="px-3 py-2.5">Sent</th>
+                                                <th className="px-3 py-2.5">Sent at</th>
+                                                <th className="px-3 py-2.5">Status</th>
+                                              </tr>
+                                            </thead>
+                                            <tbody>
+                                              {slice.map((l) => {
+                                                const st = l.enrollmentStatus || "SCHEDULED";
+                                                const failed =
+                                                  st === "FAILED" || st === "BOUNCED";
+                                                const sent = (l.emailsSent || 0) > 0;
+                                                const stLabel =
+                                                  {
+                                                    COMPLETED: "Completed",
+                                                    ACTIVE: "Running",
+                                                    SCHEDULED: "Scheduled",
+                                                    FAILED: "Failed",
+                                                    BOUNCED: "Bounced",
+                                                  }[st] || st;
+                                                const stCls =
+                                                  st === "COMPLETED"
+                                                    ? STATUS_STYLE.completed
+                                                    : st === "ACTIVE"
+                                                    ? STATUS_STYLE.running
+                                                    : failed
+                                                    ? STATUS_STYLE.stopped
+                                                    : st === "SCHEDULED"
+                                                    ? STATUS_STYLE.scheduled
+                                                    : STATUS_STYLE.draft;
+                                                return (
+                                                  <tr
+                                                    key={l.enrollmentId || l.id}
+                                                    className="border-t border-slate-200/50 dark:border-white/5"
+                                                  >
+                                                    <td className="px-3 py-2.5">
+                                                      <p className="font-semibold text-slate-900 dark:text-white">
+                                                        {l.name || "—"}
+                                                      </p>
+                                                      <p className="text-[11px] text-slate-500">
+                                                        {l.companyName || "No company"}
+                                                      </p>
+                                                    </td>
+                                                    <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
+                                                      {l.email}
+                                                    </td>
+                                                    <td className="px-3 py-2.5">
+                                                      <span
+                                                        className={`rounded-full border px-2 py-0.5 font-semibold ${
+                                                          sent
+                                                            ? STATUS_STYLE.completed
+                                                            : failed
+                                                            ? STATUS_STYLE.stopped
+                                                            : STATUS_STYLE.draft
+                                                        }`}
+                                                      >
+                                                        {sent
+                                                          ? `Sent${
+                                                              l.emailsSent > 1
+                                                                ? ` (${l.emailsSent})`
+                                                                : ""
+                                                            }`
+                                                          : failed
+                                                          ? "Failed"
+                                                          : "Not sent"}
+                                                      </span>
+                                                    </td>
+                                                    <td className="px-3 py-2.5 text-slate-600 dark:text-slate-300">
+                                                      {sent && l.lastSentAt
+                                                        ? fmt(l.lastSentAt)
+                                                        : "—"}
+                                                    </td>
+                                                    <td className="px-3 py-2.5">
+                                                      <span
+                                                        className={`rounded-full border px-2 py-0.5 font-semibold ${stCls}`}
+                                                      >
+                                                        {stLabel}
+                                                      </span>
+                                                    </td>
+                                                  </tr>
+                                                );
+                                              })}
+                                            </tbody>
+                                          </table>
+                                        </div>
+                                        <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
+                                          <span>
+                                            {page * LEADS_PER_PAGE + 1}–
+                                            {page * LEADS_PER_PAGE + slice.length} of{" "}
+                                            {all.length}
+                                          </span>
+                                          <div className="flex items-center gap-2">
+                                            <button
+                                              type="button"
+                                              disabled={page === 0}
+                                              onClick={() => setLeadPage(page - 1)}
+                                              className="rounded-lg border border-slate-200 px-3 py-1 font-medium disabled:opacity-40 dark:border-white/10"
+                                            >
+                                              Previous
+                                            </button>
+                                            <span>
+                                              Page {page + 1} / {pages}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              disabled={page >= pages - 1}
+                                              onClick={() => setLeadPage(page + 1)}
+                                              className="rounded-lg border border-slate-200 px-3 py-1 font-medium disabled:opacity-40 dark:border-white/10"
+                                            >
+                                              Next
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </>
+                                    );
+                                  })()
+                                ) : loadingLeads ? (
+                                  <UptoSpinner compact label="Loading leads..." />
+                                ) : (
+                                  <p className="py-2 text-xs text-slate-500">
+                                    No leads found for this campaign.
+                                  </p>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1115,7 +1763,11 @@ const loadOptimization = async (silent = false) => {
                 <label className={`text-sm font-medium ${s.body}`}>Target Audience</label>
                 <select
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-                  value={typeof draft.audience === "string" ? "all" : draft.audience?.type || "all"}
+                  value={
+                    typeof draft.audience === "string"
+                      ? "all"
+                      : draft.audience?.type || "all"
+                  }
                   onChange={(e) => handleAudienceTypeChange(e.target.value)}
                 >
                   <option value="all">All Leads</option>
@@ -1129,7 +1781,13 @@ const loadOptimization = async (silent = false) => {
                 label="Campaign Start Date & Time"
                 type="datetime-local"
                 min={editingId ? undefined : toLocalDateTimeInput(new Date())}
-                value={(draft.schedule || "").length > 10 ? draft.schedule : draft.schedule ? `${draft.schedule}T${draft.steps?.[0]?.time || "10:00"}` : ""}
+                value={
+                  (draft.schedule || "").length > 10
+                    ? draft.schedule
+                    : draft.schedule
+                    ? `${draft.schedule}T${draft.steps?.[0]?.time || "10:00"}`
+                    : ""
+                }
                 onChange={(e) => setDraft({ ...draft, schedule: e.target.value })}
                 required
               />
