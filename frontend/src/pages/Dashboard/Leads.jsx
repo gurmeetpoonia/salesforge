@@ -158,10 +158,6 @@ const Leads = () => {
   }, [showFilterMenu]);
   const [savedSearches, setSavedSearches] = useState([]);
 
-  useEffect(() => {
-    pageCache.set("leads:ui", { filters, showFindLeads, findQuery });
-  }, [filters, showFindLeads, findQuery]);
-
   // Find Leads states
   const savedFind = savedUi.showFindLeads
     ? pageCache.get(`find:candidates:${(savedUi.findQuery || "").trim()}`)
@@ -172,6 +168,11 @@ const Leads = () => {
   const [findResults, setFindResults] = useState(savedFind?.leads || []);
   const [findNote, setFindNote] = useState("");
   const [findInCrm, setFindInCrm] = useState(savedFind?.alreadyInCrm || 0);
+
+  // Remember the page state so coming back from another page restores it (declared after findQuery).
+  useEffect(() => {
+    pageCache.set("leads:ui", { filters, showFindLeads, findQuery });
+  }, [filters, showFindLeads, findQuery]);
   // Live discovery (free sources): runs after the instant HR list and adds new leads to it
   const [discoverJobId, setDiscoverJobId] = useState(null);
   const [discoverStatus, setDiscoverStatus] = useState("idle"); // idle | running | done | error
