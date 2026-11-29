@@ -510,7 +510,22 @@ os.environ["ACCEPT_HR_MAILBOX"] = "0"
 check("confidence: HR mailbox with the switch off is not usable", lv.lead_confidence({"HR EMAIL": "careers@a.com"})[0] == "none")
 _r = iu.run_ingest("l.csv", b"Name,Email,Mobile\nAsha Rao,asha.rao@acmetech.in,\nNo Mail,,9876501234\nTemp,temp@mailinator.com,\n")
 _c = {x["name"]: x["confidence"] for x in _r["rows"]}
-check("ingest rows carry a confidence", _c["Asha Rao"] == "high" and _c["No Mail"] == "low" and _c["Temp"] == "none")
+_s = {x["name"]: x["score"] for x in _r["rows"]}
+# Asha has a personal email but a sparse row (score 38), so the score now lowers her confidence.
+check("ingest rows carry a confidence", _c["Asha Rao"] == "weak" and _c["No Mail"] == "low" and _c["Temp"] == "none")
+check("ingest: confidence follows the score (weak score is not High)", _s["Asha Rao"] < 40 and _c["Asha Rao"] != "high")
+
+_P = {"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Meera Rao"}
+check("confidence+score: 38 = weak, 66 = medium, 85 = high",
+      [lv.lead_confidence(_P, score=s)[0] for s in (38, 66, 85)] == ["weak", "medium", "high"])
+check("confidence+score: a score never raises a level",
+      lv.lead_confidence({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Not Disclosed"}, score=95)[0] == "medium")
+check("confidence+score: phone-only and unusable ignore the score",
+      lv.lead_confidence({"HR EMAIL": "support@a.com", "HR PHONE": "9876501234"}, score=10)[0] == "low"
+      and lv.lead_confidence({"HR EMAIL": "Not Disclosed"}, score=95)[0] == "none")
+check("batch_cutoffs: small batch uses defaults, large batch adapts within limits",
+      lv.batch_cutoffs([10, 20]) == (70, 40) and lv.batch_cutoffs([38, 66, 85, 90, 50, 72]) == (80, 50)
+      and all(60 <= lv.batch_cutoffs(list(range(i, i + 100)))[0] <= 80 for i in (0, 50, 200)))
 
 print(f"\nRESULT: {passed}/{total} passed; {total - passed} failed")
 sys.exit(0 if passed == total else 1)

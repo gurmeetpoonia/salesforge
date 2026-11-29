@@ -170,8 +170,52 @@ def verification_label(email: str, email_status: str, matched_hr: bool) -> str:
     return NOT_DISCLOSED
 
 
-def lead_confidence(lead: Dict) -> tuple:
-    """How sure we are that this lead can be reached."""
+DEFAULT_CUTOFFS = (70, 40)  # (high_cut, low_cut) used when a batch is too small to adapt
+
+
+def batch_cutoffs(scores) -> Tuple[int, int]:
+    """Score cutoffs that adapt to one uploaded batch. Returns (high_cut, low_cut).
+
+    high_cut = 70th percentile of the batch, clamped to 60-80
+    low_cut  = 30th percentile of the batch, clamped to 30-50
+    Fewer than 5 scores -> the fixed defaults (70, 40).
+    """
+    vals = sorted(int(s) for s in scores if isinstance(s, (int, float)))
+    if len(vals) < 5:
+        return DEFAULT_CUTOFFS
+
+    def pct(p):
+        return vals[min(len(vals) - 1, int(round((len(vals) - 1) * p)))]
+
+    return max(60, min(80, pct(0.70))), max(30, min(50, pct(0.30)))
+
+
+def lead_confidence(lead: Dict, score=None, cutoffs=None) -> tuple:
+    """How sure we are that this lead can be reached.
+
+    Contact quality sets the level (email / name / phone). When a score is given it can only
+    LOWER that level, never raise it:
+        score >= high_cut          -> level kept
+        low_cut <= score < high_cut -> capped at "medium"
+        score <  low_cut           -> "weak" (shown as Low)
+    A phone-only ("low") or unusable ("none") lead is never changed by the score.
+    """
+    level, why = _contact_confidence(lead)
+    if score is None or level in ("none", "low"):
+        return level, why
+    try:
+        score = float(score)
+    except (TypeError, ValueError):
+        return level, why
+    high_cut, low_cut = cutoffs or DEFAULT_CUTOFFS
+    if score < low_cut:
+        return "weak", f"Contact looks usable but the lead score is only {score:.0f} (below {low_cut}). {why}"
+    if score < high_cut and level == "high":
+        return "medium", f"Score {score:.0f} is below {high_cut}, so confidence is capped at Medium. {why}"
+    return level, why
+
+
+def _contact_confidence(lead: Dict) -> tuple:
     email_status = validate_email(lead.get("HR EMAIL"))
     kind = email_kind(lead.get("HR EMAIL")) if email_status == "Valid" else ""
     named = not is_blank(lead.get("HR NAME"))
@@ -189,6 +233,8 @@ def lead_confidence(lead: Dict) -> tuple:
     if phone_ok:
         return "low", "Valid mobile only: usable for follow-up calls, not for the CRM"
     return "none", "No usable email or mobile"
+
+
 def score_lead(lead: Dict) -> int:
     """0-100. Contact quality dominates: a lead nobody can reach is not a good lead."""
     score = 0
