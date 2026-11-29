@@ -30,6 +30,7 @@ import {
   CheckCircle2,
   AlertCircle,
   Activity,
+  Copy,
 } from "lucide-react";
 import CampaignStudio from "./CampaignStudio";
 import { toast } from "sonner";
@@ -236,6 +237,7 @@ const Campaigns = () => {
   const [error, setError] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
   const [showStudio, setShowStudio] = useState(false);
+  const [duplicateCampaign, setDuplicateCampaign] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [tags, setTags] = useState([]);
   const [segments, setSegments] = useState([]);
@@ -652,6 +654,11 @@ const loadOptimization = async (silent = false) => {
     setShowCreate(true);
   };
 
+  const handleDuplicate = (campaign) => {
+    setDuplicateCampaign(campaign);
+    setShowStudio(true);
+  };
+
   const getStatusBadge = (c) => {
     const status = c.conditions?.status;
     if (status === "paused") {
@@ -714,11 +721,23 @@ const loadOptimization = async (silent = false) => {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {showStudio ? (
-              <UptoButton variant="secondary" onClick={() => setShowStudio(false)}>
+              <UptoButton
+                variant="secondary"
+                onClick={() => {
+                  setShowStudio(false);
+                  setDuplicateCampaign(null);
+                }}
+              >
                 <Megaphone className="mr-1.5 inline h-4 w-4" /> Back to Campaigns
               </UptoButton>
             ) : (
-              <UptoButton variant="primary" onClick={() => setShowStudio(true)}>
+              <UptoButton
+                variant="primary"
+                onClick={() => {
+                  setDuplicateCampaign(null);
+                  setShowStudio(true);
+                }}
+              >
                 <Sparkles className="mr-1.5 inline h-4 w-4" /> Create Campaign
               </UptoButton>
             )}
@@ -734,7 +753,14 @@ const loadOptimization = async (silent = false) => {
           <p className="mt-2 max-w-md text-sm text-slate-500 dark:text-slate-400">
             Create your first email campaign. Its delivery, opens, clicks and replies will show up here live.
           </p>
-          <UptoButton variant="primary" className="mt-6" onClick={() => setShowStudio(true)}>
+          <UptoButton
+            variant="primary"
+            className="mt-6"
+            onClick={() => {
+              setDuplicateCampaign(null);
+              setShowStudio(true);
+            }}
+          >
             <Sparkles className="mr-1.5 inline h-4 w-4" /> Create Campaign
           </UptoButton>
         </div>
@@ -788,7 +814,14 @@ const loadOptimization = async (silent = false) => {
       )}
 
       {showStudio && (
-        <CampaignStudio onClose={() => setShowStudio(false)} onSaved={() => load()} />
+        <CampaignStudio
+          initialData={duplicateCampaign}
+          onClose={() => {
+            setShowStudio(false);
+            setDuplicateCampaign(null);
+          }}
+          onSaved={() => load()}
+        />
       )}
 
       <div className="w-full space-y-4">
@@ -923,6 +956,14 @@ const loadOptimization = async (silent = false) => {
                         {expandedId === c.id ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
                       </button>
 
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicate(c)}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-500 hover:text-teal-600 dark:hover:text-teal-400 hover:border-teal-500 transition-colors"
+                        title="Duplicate Campaign"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleEdit(c)}
