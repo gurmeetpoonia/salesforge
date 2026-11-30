@@ -28,7 +28,7 @@ export function useIntegrationStatus() {
 
 export default function IntegrationStatusPanel() {
   const s = useUptoStyles();
-  const { services, error, loading, reload } = useIntegrationStatus();
+  const { services, enrichment, error, loading, reload } = useIntegrationStatus();
 
   return (
     <UptoCard>
