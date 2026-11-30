@@ -34,11 +34,23 @@ import {
   Trash2,
   Globe,
   FileSpreadsheet,
+  Check,
 } from "lucide-react";
 import { toast } from "sonner";
 import { pageCache } from "@/utils/pageCache";
 import UploadScraperPanel from "@/components/leads/UploadScraperPanel";
 import { useAuth } from "@/context/AuthContext";
+
+// Glass checkbox for the Find Leads table: frosted when empty, glowing teal tick when selected.
+function GlassCheck({ checked, onChange, label }) {
+  return (
+    <label className="relative inline-flex h-5 w-5 cursor-pointer items-center justify-center" aria-label={label}>
+      <input type="checkbox" checked={checked} onChange={onChange} className="peer sr-only" />
+      <span className="absolute inset-0 rounded-md border border-slate-400/40 bg-white/50 shadow-inner backdrop-blur-md transition-all duration-200 peer-checked:border-teal-300/70 peer-checked:bg-gradient-to-br peer-checked:from-teal-400 peer-checked:to-emerald-500 peer-checked:shadow-[0_0_14px_rgba(20,184,166,0.65)] peer-focus-visible:ring-2 peer-focus-visible:ring-teal-400 dark:border-white/25 dark:bg-white/10" />
+      <Check className="pointer-events-none relative h-3.5 w-3.5 scale-0 text-white transition-transform duration-200 peer-checked:scale-100" strokeWidth={3} />
+    </label>
+  );
+}
 
 // Where a lead came from, for the Source badge in Your Leads. Uses the "Source: X" tag that Find Leads and
 // Upload CSV / Excel add; older leads fall back to the lead's source field.
@@ -197,7 +209,24 @@ const Leads = () => {
     "group relative overflow-hidden rounded-2xl border border-white/60 bg-gradient-to-br from-white/75 to-white/45 p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08)] backdrop-blur-xl transition-all duration-300 hover:-translate-y-1 hover:shadow-[0_18px_40px_rgba(15,23,42,0.14)] dark:border-white/10 dark:from-white/[0.07] dark:to-white/[0.02] dark:shadow-[0_10px_30px_rgba(0,0,0,0.35)]";
   const glassBtn =
     "border border-white/60 bg-white/60 text-slate-700 shadow-sm backdrop-blur-md transition hover:-translate-y-0.5 hover:bg-white/90 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-200 dark:hover:bg-white/10";
-  const glassTable = "overflow-x-auto rounded-2xl border border-white/60 bg-white/50 backdrop-blur-md dark:border-white/10 dark:bg-white/[0.03]";
+  const glassTable = "overflow-x-auto rounded-2xl border border-white/60 bg-white/40 p-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.03]";
+  // Find Leads panel: deep glass with a soft light edge
+  const glassPanel =
+    "relative overflow-hidden rounded-3xl border border-white/60 bg-gradient-to-br from-white/80 via-white/55 to-white/30 p-6 shadow-[0_20px_60px_rgba(15,23,42,0.18)] backdrop-blur-2xl dark:border-white/15 dark:from-white/[0.10] dark:via-white/[0.04] dark:to-white/[0.02] dark:shadow-[0_24px_70px_rgba(0,0,0,0.55)]";
+  // 3D stat tile: tilts and lifts on hover, with a coloured glow per tile
+  const findTile =
+    "group relative overflow-hidden rounded-2xl border border-white/60 p-4 backdrop-blur-xl transition-all duration-300 [transform-style:preserve-3d] hover:[transform:perspective(900px)_rotateX(5deg)_rotateY(-5deg)_translateY(-6px)] dark:border-white/15";
+  // Row cell: every row is its own floating glass bar
+  const rowCell = (selected) =>
+    `py-3 px-4 border-y border-white/60 backdrop-blur-md transition-colors duration-200 first:rounded-l-2xl first:border-l last:rounded-r-2xl last:border-r dark:border-white/10 ${
+      selected
+        ? "bg-teal-400/20 dark:bg-teal-400/15"
+        : "bg-white/55 group-hover:bg-white/85 dark:bg-white/[0.04] dark:group-hover:bg-white/[0.10]"
+    }`;
+  const barBtnBase = "inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-medium backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 disabled:pointer-events-none disabled:opacity-40";
+  const phoneBtn = `${barBtnBase} border border-sky-300/50 bg-sky-500/10 text-sky-600 shadow-[0_6px_20px_rgba(14,165,233,0.20)] hover:bg-sky-500/20 dark:text-sky-300`;
+  const deleteBtn = `${barBtnBase} border border-rose-300/50 bg-rose-500/10 text-rose-600 shadow-[0_6px_20px_rgba(244,63,94,0.18)] hover:bg-rose-500/20 dark:text-rose-300`;
+  const addBtn = `${barBtnBase} border border-white/30 bg-gradient-to-br from-teal-400/90 to-emerald-500/90 text-white shadow-[0_8px_26px_rgba(20,184,166,0.45)] hover:shadow-[0_12px_32px_rgba(20,184,166,0.6)]`;
   const divider = darkMode ? "border-slate-800" : "border-slate-200";
   const inputBg = darkMode
     ? "bg-white/[0.06] border-white/10 text-white backdrop-blur-md"
@@ -847,7 +876,10 @@ const Leads = () => {
       {/* Find Leads Section */}
       {showFindLeads && (
         <section>
-          <div className={`rounded-2xl p-6 border ${card}`}>
+          <div className={glassPanel}>
+            <div aria-hidden className="pointer-events-none absolute -left-16 -top-16 h-56 w-56 rounded-full bg-teal-400/25 blur-3xl" />
+            <div aria-hidden className="pointer-events-none absolute -bottom-20 -right-10 h-64 w-64 rounded-full bg-sky-500/20 blur-3xl" />
+            <div className="relative z-10">
             <div className="flex justify-between items-center mb-4">
               <h3 className={`text-base font-semibold ${heading}`}>
                 Find Leads
@@ -963,16 +995,17 @@ const Leads = () => {
                 {(() => {
                   const st = getFindStats();
                   const items = [
-                    { label: "Total leads checked", value: st.total, icon: Users, tone: "text-sky-600 bg-sky-50 dark:bg-sky-950/40 dark:text-sky-300" },
-                    { label: "Valid leads", value: st.valid, icon: CheckCircle2, tone: "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300", hint: [st.phoneOnly && `${st.phoneOnly} phone-only`, findInCrm && `${findInCrm} already in CRM`].filter(Boolean).join(" · ") },
-                    { label: "Ready for CRM", value: st.ready, icon: BadgeCheck, tone: "text-teal-600 bg-teal-50 dark:bg-teal-950/40 dark:text-teal-300", hint: "has a usable email" },
-                    { label: "Not valid", value: st.removed, icon: XCircle, tone: "text-rose-600 bg-rose-50 dark:bg-rose-950/40 dark:text-rose-300",
+                    { label: "Total leads checked", value: st.total, icon: Users, tone: "text-sky-600 bg-sky-50 dark:bg-sky-950/40 dark:text-sky-300", glow: "from-sky-500/25 via-white/30 to-white/10 shadow-[0_14px_36px_rgba(14,165,233,0.25)] hover:shadow-[0_24px_50px_rgba(14,165,233,0.40)] dark:via-white/[0.05] dark:to-white/[0.02]" },
+                    { label: "Valid leads", value: st.valid, icon: CheckCircle2, tone: "text-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300", glow: "from-emerald-500/25 via-white/30 to-white/10 shadow-[0_14px_36px_rgba(16,185,129,0.25)] hover:shadow-[0_24px_50px_rgba(16,185,129,0.40)] dark:via-white/[0.05] dark:to-white/[0.02]", hint: [st.phoneOnly && `${st.phoneOnly} phone-only`, findInCrm && `${findInCrm} already in CRM`].filter(Boolean).join(" · ") },
+                    { label: "Ready for CRM", value: st.ready, icon: BadgeCheck, tone: "text-teal-600 bg-teal-50 dark:bg-teal-950/40 dark:text-teal-300", glow: "from-teal-500/25 via-white/30 to-white/10 shadow-[0_14px_36px_rgba(20,184,166,0.25)] hover:shadow-[0_24px_50px_rgba(20,184,166,0.40)] dark:via-white/[0.05] dark:to-white/[0.02]", hint: "has a usable email" },
+                    { label: "Not valid", value: st.removed, icon: XCircle, tone: "text-rose-600 bg-rose-50 dark:bg-rose-950/40 dark:text-rose-300", glow: "from-rose-500/25 via-white/30 to-white/10 shadow-[0_14px_36px_rgba(244,63,94,0.22)] hover:shadow-[0_24px_50px_rgba(244,63,94,0.38)] dark:via-white/[0.05] dark:to-white/[0.02]",
                       hint: [st.noContact && `${st.noContact} no contact`, st.expired && `${st.expired} expired`, st.duplicate && `${st.duplicate} duplicate`].filter(Boolean).join(" · ") },
                   ];
                   return (
-                    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                    <div className="grid grid-cols-2 gap-4 [perspective:1200px] lg:grid-cols-4">
                       {items.map((it) => (
-                        <div key={it.label} className={tile3d}>
+                        <div key={it.label} className={`${findTile} bg-gradient-to-br ${it.glow}`}>
+                          <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/30 to-transparent dark:from-white/10" />
                           <div className="flex items-center justify-between">
                             <p className={`text-xs font-medium ${subtext}`}>{it.label}</p>
                             <span className={`rounded-lg p-1.5 ${it.tone}`}>
@@ -994,50 +1027,50 @@ const Leads = () => {
                       : ""}
                   </p>
 
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/60 bg-white/50 p-1.5 shadow-[0_8px_28px_rgba(15,23,42,0.10)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.05]">
                     {findResults.some(isPhoneOnlyFindLead) && (
-                      <Button
+                      <button
                         type="button"
                         onClick={() => downloadPhoneFollowUp(findResults.filter(isPhoneOnlyFindLead))}
-                        variant="secondary"
                         title="Valid mobile, no email. Kept out of the CRM; use this list for follow-up calls."
-                        className="border border-sky-400/60 bg-transparent text-sky-600 hover:bg-sky-500/10 dark:text-sky-300"
+                        className={phoneBtn}
                       >
                         <Download className="h-4 w-4" /> Phone-only ({findResults.filter(isPhoneOnlyFindLead).length})
-                      </Button>
+                      </button>
                     )}
-                    <Button
+                    <button
+                      type="button"
                       onClick={deleteFindSelected}
                       disabled={findSelected.length === 0}
-                      variant="secondary"
-                      className="border border-rose-400/60 bg-transparent text-rose-500 hover:bg-rose-500/10 disabled:opacity-40"
+                      className={deleteBtn}
                     >
                       <Trash2 className="h-4 w-4" /> Delete Selected ({findSelected.length})
-                    </Button>
-                    <Button
+                    </button>
+                    <button
+                      type="button"
                       onClick={confirmFind}
                       disabled={findResults.filter((l, i) => findSelected.includes(i) && canSelectFindLead(l)).length === 0}
-                      className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf]"
+                      className={addBtn}
                     >
                       Add Selected ({findResults.filter((l, i) => findSelected.includes(i) && canSelectFindLead(l)).length})
-                    </Button>
+                    </button>
                   </div>
                 </div>
 
                 <div className={glassTable}>
-                  <table className="min-w-full divide-y divide-slate-200/70 text-sm dark:divide-white/10">
-                    <thead className="bg-white/40 dark:bg-white/[0.05] text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                  <table className="min-w-full border-separate border-spacing-y-2 text-sm">
+                    <thead className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 [&_th]:bg-white/50 [&_th]:backdrop-blur-md [&_th:first-child]:rounded-l-xl [&_th:last-child]:rounded-r-xl dark:[&_th]:bg-white/[0.06]">
                       <tr>
                         <th className="py-3 px-4 w-12">
-                          <input
-                            type="checkbox"
+                          <GlassCheck
+                            label="Select all leads"
                             checked={findResults.length > 0 && findSelected.length === findResults.length}
                             onChange={toggleFindSelectAll}
-                            className="rounded border-slate-300 text-[#00b5ad] focus:ring-[#00b5ad]"
                           />
                         </th>
 
                         <th className="py-3 px-4">Company</th>
+                        <th className="py-3 px-4">Email</th>
                         <th className="py-3 px-4">HR Name</th>
                         <th className="py-3 px-4">Job Title</th>
                         <th className="py-3 px-4">Score</th>
@@ -1045,24 +1078,23 @@ const Leads = () => {
                       </tr>
                     </thead>
 
-                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    <tbody>
                       {findResults.map((l, i) => {
                         const canSelect = canSelectFindLead(l);
                         return (
                           <tr
                             key={i}
-                            className={!canSelect ? "opacity-70" : ""}
+                            className={`group ${!canSelect ? "opacity-70" : ""}`}
                           >
-                            <td className="py-3 px-4">
-                              <input
-                                type="checkbox"
+                            <td className={rowCell(findSelected.includes(i))}>
+                              <GlassCheck
+                                label={`Select ${l["COMPANY"] || "lead"}`}
                                 checked={findSelected.includes(i)}
                                 onChange={() => toggleFindSelect(i)}
-                                className="rounded border-slate-300 text-[#00b5ad] focus:ring-[#00b5ad]"
                               />
                             </td>
 
-                            <td className="py-3 px-4">
+                            <td className={rowCell(findSelected.includes(i))}>
                               <div className="flex items-start gap-3">
                                 <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-sm font-semibold text-teal-700 dark:bg-teal-950/40 dark:text-teal-300">
                                   {String(l["COMPANY"] || "?").trim().charAt(0).toUpperCase()}
@@ -1077,19 +1109,6 @@ const Leads = () => {
                                     ) : null}
                                   </div>
                                   <div className="mt-1.5 flex flex-wrap gap-2">
-                                    {findEmail(l) ? (
-                                      <span
-                                        title={`${emailState(l)?.text || ""}${l["EMAIL KIND"] === "hr_mailbox" ? " · HR mailbox (not a named person)" : l["EMAIL KIND"] === "personal" ? " · personal email" : ""}`}
-                                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${toneCls(emailState(l)?.tone)}`}
-                                      >
-                                        <Mail className="h-3 w-3" />
-                                        {findEmail(l)}
-                                      </span>
-                                    ) : (
-                                      <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${darkMode ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-500"}`}>
-                                        <Mail className="h-3 w-3" /> No email
-                                      </span>
-                                    )}
                                     {findPhone(l) ? (
                                       <span
                                         title={phoneState(l)?.text}
@@ -1108,7 +1127,23 @@ const Leads = () => {
                               </div>
                             </td>
 
-                            <td className="py-3 px-4">
+                            <td className={rowCell(findSelected.includes(i))}>
+                            {findEmail(l) ? (
+                              <span
+                                title={`${emailState(l)?.text || ""}${l["EMAIL KIND"] === "hr_mailbox" ? " · HR mailbox (not a named person)" : l["EMAIL KIND"] === "personal" ? " · personal email" : ""}`}
+                                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${toneCls(emailState(l)?.tone)}`}
+                              >
+                                <Mail className="h-3 w-3" />
+                                {findEmail(l)}
+                              </span>
+                            ) : (
+                              <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs ${darkMode ? "border-slate-700 text-slate-400" : "border-slate-200 text-slate-500"}`}>
+                                <Mail className="h-3 w-3" /> No email
+                              </span>
+                            )}
+                            </td>
+
+                            <td className={rowCell(findSelected.includes(i))}>
                               {l["HR NAME"] && !/^not\s*disclosed$/i.test(l["HR NAME"]) ? (
                                 <>
                                   <div className={`font-medium ${heading}`}>{l["HR NAME"]}</div>
@@ -1121,11 +1156,11 @@ const Leads = () => {
                               )}
                             </td>
 
-                            <td className={`py-3 px-4 ${body}`}>
+                            <td className={`${rowCell(findSelected.includes(i))} ${body}`}>
                               {l["JOB TITLE"] || "Not available"}
                             </td>
 
-                            <td className="py-3 px-4">
+                            <td className={rowCell(findSelected.includes(i))}>
                               <span
                                 title={l["SELECTION_REASON"] || ""}
                                 className={`inline-flex min-w-[2.5rem] justify-center rounded-full px-2.5 py-1 text-xs font-semibold ${
@@ -1140,7 +1175,7 @@ const Leads = () => {
                               </span>
                             </td>
 
-                            <td className="py-3 px-4">
+                            <td className={rowCell(findSelected.includes(i))}>
                               <ConfidenceBadge
                                 level={
                                   l["CONFIDENCE"] ||
@@ -1161,6 +1196,7 @@ const Leads = () => {
                 )}
               </div>
             )}
+            </div>
           </div>
         </section>
       )}
