@@ -234,6 +234,13 @@ const enrichLead = asyncHandler(async (req, res) => {
     throw new AppError("Lead not found.", 404);
   }
 
+  // Credit guard: stop before any external service is called.
+  const { enrichDailyLimit, enrichUsedToday } = require("./integrationController");
+  const dailyLimit = enrichDailyLimit();
+  if (dailyLimit > 0 && (await enrichUsedToday(req.orgId)) >= dailyLimit) {
+    throw new AppError(`Daily enrichment limit reached (${dailyLimit} per day). Try again tomorrow or ask an admin to raise ENRICH_DAILY_LIMIT.`, 429);
+  }
+
   const { fieldUpdates, enrichmentPayload } = await leadEnrichmentService.enrichLeadRecord(lead);
 
   const existingScoreDetails =

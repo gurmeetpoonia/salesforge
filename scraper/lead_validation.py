@@ -215,6 +215,36 @@ def lead_confidence(lead: Dict, score=None, cutoffs=None) -> tuple:
     return level, why
 
 
+# Each level keeps its own band, so the number never disagrees with the badge it sits next to.
+CONFIDENCE_BANDS = {"high": (75, 100), "medium": (50, 74), "weak": (25, 49), "low": (10, 40), "none": (0, 0)}
+
+
+def confidence_score(lead: Dict, level=None, score=None) -> int:
+    """0-100 version of lead_confidence. Built only from facts we have, then kept inside the level's band:
+        valid personal email 50 (published HR mailbox 35) + named contact 20 + valid mobile 15
+        + matched by URL (not company only) 10 + up to 5 from the lead score (when given).
+    """
+    if level is None:
+        level, _ = lead_confidence(lead, score=score)
+    lo, hi = CONFIDENCE_BANDS.get(level, (0, 0))
+    if hi == 0:
+        return 0
+    email_status = validate_email(lead.get("HR EMAIL"))
+    kind = email_kind(lead.get("HR EMAIL")) if email_status == "Valid" else ""
+    points = 50 if kind == "personal" else 35 if kind == "hr_mailbox" else 0
+    if not is_blank(lead.get("HR NAME")):
+        points += 20
+    if validate_phone(lead.get("HR PHONE"))[0] == "Valid":
+        points += 15
+    if kind and lead.get("HR MATCH") != "company":
+        points += 10
+    try:
+        points += min(5, max(0.0, float(score)) / 20)
+    except (TypeError, ValueError):
+        pass
+    return int(max(lo, min(hi, round(points))))
+
+
 def _contact_confidence(lead: Dict) -> tuple:
     email_status = validate_email(lead.get("HR EMAIL"))
     kind = email_kind(lead.get("HR EMAIL")) if email_status == "Valid" else ""

@@ -32,7 +32,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from bs4 import BeautifulSoup
 
-from lead_validation import (NOT_DISCLOSED, batch_cutoffs, email_kind, is_blank, lead_confidence, score_lead, validate_email,
+from lead_validation import (NOT_DISCLOSED, batch_cutoffs, confidence_score, email_kind, is_blank, lead_confidence, score_lead, validate_email,
                              validate_phone, verification_label)
 
 # ----------------------------------------------------------------------
@@ -169,6 +169,7 @@ def match_existing_hr(lead: Dict[str, Any], hr_index: Dict[str, Any]) -> Dict[st
     lead["EMAIL KIND"] = email_kind(lead["HR EMAIL"])
     lead["VERIFICATION"] = verification_label(lead["HR EMAIL"], email_status, bool(hr))
     lead["CONFIDENCE"], lead["CONFIDENCE_REASON"] = lead_confidence(lead)
+    lead["CONFIDENCE_SCORE"] = confidence_score(lead, lead["CONFIDENCE"])
     return lead
 
 
@@ -399,6 +400,7 @@ def run_master_job_army(search_query: Optional[str] = None, headful: bool = Fals
     cutoffs = batch_cutoffs([l["SCORE"] for l in leads])
     for l in leads:
         l["CONFIDENCE"], l["CONFIDENCE_REASON"] = lead_confidence(l, score=l["SCORE"], cutoffs=cutoffs)
+        l["CONFIDENCE_SCORE"] = confidence_score(l, l["CONFIDENCE"], score=l["SCORE"])
 
     leads.sort(key=lambda x: x["SCORE"], reverse=True)
     if limit is not None:

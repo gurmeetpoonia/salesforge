@@ -1147,6 +1147,7 @@ const Leads = () => {
                                   (canSelect ? "medium" : isPhoneOnlyFindLead(l) ? "low" : "none")
                                 }
                                 reason={l["CONFIDENCE_REASON"] || l["SELECTION_REASON"]}
+                                score={l["CONFIDENCE_SCORE"]}
                               />
                             </td>
                           </tr>

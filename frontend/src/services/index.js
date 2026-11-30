@@ -150,6 +150,7 @@ export const twoFactorService = {
 
 export const integrationService = {
   list: () => unwrap(api.get("/integrations")),
+  status: () => unwrap(api.get("/integrations/status")),
   import: (provider, items) => unwrap(api.post("/integrations/import", { provider, items })),
 };
 

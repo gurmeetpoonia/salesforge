@@ -43,6 +43,7 @@ services:
       REDIS_URL: ${REDIS_URL:?Set REDIS_URL (live Redis) in .env}
       SCRAPER_API_URL : http://scraper:8000
       ACCEPT_HR_MAILBOX: ${ACCEPT_HR_MAILBOX:-0}
+      ENRICH_DAILY_LIMIT: ${ENRICH_DAILY_LIMIT:-50}
       JWT_SECRET: ${JWT_SECRET:-change-this-secret-before-production}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}

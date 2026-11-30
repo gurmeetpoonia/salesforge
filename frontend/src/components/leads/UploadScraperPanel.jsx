@@ -354,7 +354,7 @@ export default function UploadScraperPanel({ darkMode, onClose, onSaved }) {
                               <span className={`inline-flex min-w-[2rem] justify-center rounded-full px-2 py-0.5 text-xs font-semibold ${r.score >= 70 ? "bg-emerald-50 text-emerald-700" : r.score >= 40 ? "bg-amber-50 text-amber-700" : "bg-slate-100 text-slate-600"}`}>{r.score}</span>
                             </td>
                             <td className="py-2.5 px-3">
-                              <ConfidenceBadge level={r.confidence} reason={r.confidence_reason} />
+                              <ConfidenceBadge level={r.confidence} reason={r.confidence_reason} score={r.confidence_score} />
                               <p className={`mt-1 text-xs ${subtext}`}>{r.email_status}</p>
                             </td>
                           </>

@@ -1,4 +1,4 @@
-// How sure we are that a lead is reachable. Comes from the scraper (CONFIDENCE) and is never invented here.
+// How sure we are that a lead is reachable. Level and 0-100 score come from the scraper (CONFIDENCE, CONFIDENCE_SCORE) and are never invented here.
 import React from "react";
 
 const LEVELS = {
@@ -9,12 +9,13 @@ const LEVELS = {
   none: { text: "Not usable", cls: "border-slate-300 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300", dot: "bg-slate-400" },
 };
 
-export default function ConfidenceBadge({ level, reason }) {
+export default function ConfidenceBadge({ level, reason, score }) {
   const l = LEVELS[level] || LEVELS.none;
   return (
     <span title={reason || ""} className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${l.cls}`}>
       <span className={`h-1.5 w-1.5 rounded-full ${l.dot}`} />
       {l.text}
+      {Number.isFinite(Number(score)) && score !== null && score !== "" && <span className="font-semibold opacity-80">· {Math.round(Number(score))}</span>}
     </span>
   );
 }

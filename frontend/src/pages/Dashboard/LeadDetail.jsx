@@ -5,16 +5,21 @@ import { useUptoStyles, UptoPage, UptoHero, UptoSectionHeading, UptoButton, Upto
 import { ArrowLeft, Mail, Phone, Globe, Building2, MapPin, Briefcase, Tag, MessageSquare, ListTodo, Activity, Trash2, Plus, X, Pencil, Save, Download, Sparkles, ShieldCheck, CheckCircle2, AlertCircle, Server, UserCheck, Bot, Zap, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
+import TagManagerModal from "@/components/leads/TagManagerModal";
+import EnrichConfirmDialog from "@/components/leads/EnrichConfirmDialog";
+import VoiceNoteButton from "@/components/leads/VoiceNoteButton";
 
 const LeadDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user, isMember } = useAuth();
+  const { user, isMember, isAdmin } = useAuth();
   const s = useUptoStyles();
   const { darkMode } = s;
   const [lead, setLead] = useState(null);
   const [loading, setLoading] = useState(true);
   const [enriching, setEnriching] = useState(false);
+  const [enrichOpen, setEnrichOpen] = useState(false);
+  const [tagModalOpen, setTagModalOpen] = useState(false);
   const [error, setError] = useState(null);
   const [allTags, setAllTags] = useState([]);
   const [note, setNote] = useState("");
@@ -33,6 +38,7 @@ const LeadDetail = () => {
       toast.error(err.message || "Failed to enrich lead");
     } finally {
       setEnriching(false);
+      setEnrichOpen(false);
     }
   };
 
@@ -47,6 +53,16 @@ const LeadDetail = () => {
     finally { setLoading(false); }
   };
   useEffect(() => { load(); }, [id]);
+
+  const appendVoiceText = (text) => setNote((prev) => (prev ? `${prev.trimEnd()} ` : "") + text);
+
+  const refreshTags = async () => {
+    try {
+      const [t, l] = await Promise.all([tagService.list(), leadService.get(id)]);
+      setAllTags(t || []);
+      setLead(l);
+    } catch (e) { toast.error(e.message); }
+  };
 
   const addNote = async () => {
     if (!note.trim()) return;
@@ -146,7 +162,7 @@ const LeadDetail = () => {
           <div className="flex flex-wrap items-center gap-2">
             {isMember && (
               <UptoButton
-                onClick={handleEnrichLead}
+                onClick={() => setEnrichOpen(true)}
                 disabled={enriching}
               >
                 <Sparkles className={`h-4 w-4 ${enriching ? "animate-spin" : ""}`} />
@@ -225,6 +241,11 @@ const LeadDetail = () => {
                 ))}
               </select>
             )}
+            {isMember && (
+              <button onClick={() => setTagModalOpen(true)} className="mt-2 text-xs font-medium text-[#00b5ad] hover:underline">
+                Manage tags
+              </button>
+            )}
           </UptoCard>
         </div>
       </div>
@@ -235,7 +256,8 @@ const LeadDetail = () => {
           {isMember && (
             <div className="mb-3">
               <UptoTextarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Add a note…" />
-              <div className="mt-2 flex justify-end">
+              <div className="mt-2 flex items-center justify-between gap-2">
+                <VoiceNoteButton onText={appendVoiceText} />
                 <UptoButton onClick={addNote}><MessageSquare className="h-4 w-4" /> Add note</UptoButton>
               </div>
             </div>
@@ -326,7 +348,7 @@ const LeadDetail = () => {
                 {isMember && (
                   <UptoButton
                     variant="secondary"
-                    onClick={handleEnrichLead}
+                    onClick={() => setEnrichOpen(true)}
                     disabled={enriching}
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${enriching ? "animate-spin" : ""}`} />
@@ -524,7 +546,7 @@ const LeadDetail = () => {
               </p>
               {isMember && (
                 <div className="mt-4">
-                  <UptoButton onClick={handleEnrichLead} disabled={enriching}>
+                  <UptoButton onClick={() => setEnrichOpen(true)} disabled={enriching}>
                     <Sparkles className={`h-4 w-4 ${enriching ? "animate-spin" : ""}`} />
                     {enriching ? "Enriching Lead…" : "Enrich Lead Now"}
                   </UptoButton>
@@ -642,6 +664,20 @@ const LeadDetail = () => {
           ) : <p className={`text-sm ${s.muted}`}>No activity recorded yet.</p>}
         </UptoCard>
       </div>
+      <EnrichConfirmDialog
+        open={enrichOpen}
+        lead={lead}
+        busy={enriching}
+        onCancel={() => !enriching && setEnrichOpen(false)}
+        onConfirm={handleEnrichLead}
+      />
+      <TagManagerModal
+        open={tagModalOpen}
+        tags={allTags}
+        canDelete={isAdmin}
+        onClose={() => setTagModalOpen(false)}
+        onChanged={refreshTags}
+      />
     </UptoPage>
   );
 };

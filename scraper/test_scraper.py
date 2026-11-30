@@ -504,6 +504,14 @@ check("confidence: personal email + name = high", lv.lead_confidence({"HR EMAIL"
 check("confidence: personal email, no name = medium", lv.lead_confidence({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Not Disclosed"})[0] == "medium")
 check("confidence: matched by company only is capped at medium", lv.lead_confidence({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Meera Rao", "HR MATCH": "company"})[0] == "medium")
 check("confidence: shared mailbox with a valid mobile = low; nothing = none", lv.lead_confidence({"HR EMAIL": "support@a.com", "HR PHONE": "9876501234"})[0] == "low" and lv.lead_confidence({"HR EMAIL": "Not Disclosed"})[0] == "none")
+_full = {"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Meera Rao", "HR PHONE": "9876501234"}
+_cs = lv.confidence_score(_full, score=90)
+check("confidence score: high level stays in 75-100 and rises with more contact facts", 75 <= _cs <= 100 and _cs > lv.confidence_score({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Meera Rao"}))
+check("confidence score: matches the level band (medium, weak, phone-only, none)",
+      50 <= lv.confidence_score({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Not Disclosed"}) <= 74
+      and 25 <= lv.confidence_score({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Meera Rao"}, score=10) <= 49
+      and 10 <= lv.confidence_score({"HR EMAIL": "support@a.com", "HR PHONE": "9876501234"}) <= 40
+      and lv.confidence_score({"HR EMAIL": "Not Disclosed"}) == 0)
 os.environ["ACCEPT_HR_MAILBOX"] = "1"
 check("confidence: HR mailbox = medium only when the switch is on", lv.lead_confidence({"HR EMAIL": "careers@a.com"})[0] == "medium")
 os.environ["ACCEPT_HR_MAILBOX"] = "0"
