@@ -512,6 +512,11 @@ check("confidence score: matches the level band (medium, weak, phone-only, none)
       and 25 <= lv.confidence_score({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Meera Rao"}, score=10) <= 49
       and 10 <= lv.confidence_score({"HR EMAIL": "support@a.com", "HR PHONE": "9876501234"}) <= 40
       and lv.confidence_score({"HR EMAIL": "Not Disclosed"}) == 0)
+check("confidence score: same level, different facts -> different numbers; placeholder 'HR - Company' name is not a name",
+      lv.confidence_score({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Not Disclosed"}, level="medium")
+      < lv.confidence_score({"HR EMAIL": "meera.rao@alpha.com", "HR NAME": "Not Disclosed", "HR PHONE": "9876501234"}, level="medium")
+      and lv.confidence_score({"HR EMAIL": "", "HR NAME": "HR \u2014 Acme", "HR PHONE": "9876501234"}, level="low")
+      == lv.confidence_score({"HR EMAIL": "", "HR NAME": "Not Disclosed", "HR PHONE": "9876501234"}, level="low"))
 os.environ["ACCEPT_HR_MAILBOX"] = "1"
 check("confidence: HR mailbox = medium only when the switch is on", lv.lead_confidence({"HR EMAIL": "careers@a.com"})[0] == "medium")
 os.environ["ACCEPT_HR_MAILBOX"] = "0"

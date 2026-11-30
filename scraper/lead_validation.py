@@ -220,9 +220,11 @@ CONFIDENCE_BANDS = {"high": (75, 100), "medium": (50, 74), "weak": (25, 49), "lo
 
 
 def confidence_score(lead: Dict, level=None, score=None) -> int:
-    """0-100 version of lead_confidence. Built only from facts we have, then kept inside the level's band:
+    """0-100 version of lead_confidence. Built only from facts we have:
         valid personal email 50 (published HR mailbox 35) + named contact 20 + valid mobile 15
-        + matched by URL (not company only) 10 + up to 5 from the lead score (when given).
+        + matched by URL (not company only) 10 + up to 5 from the lead score (when given) = 0-100.
+    That number is then placed inside the level's band (High 75-100, Medium 50-74, ...), in proportion,
+    so two leads of the same level still differ, and the number never disagrees with the badge.
     """
     if level is None:
         level, _ = lead_confidence(lead, score=score)
@@ -232,7 +234,8 @@ def confidence_score(lead: Dict, level=None, score=None) -> int:
     email_status = validate_email(lead.get("HR EMAIL"))
     kind = email_kind(lead.get("HR EMAIL")) if email_status == "Valid" else ""
     points = 50 if kind == "personal" else 35 if kind == "hr_mailbox" else 0
-    if not is_blank(lead.get("HR NAME")):
+    name = str(lead.get("HR NAME") or "").strip()
+    if not is_blank(name) and not name.upper().startswith(("HR —", "HR -", "HR –")):  # "HR — Company" is a placeholder
         points += 20
     if validate_phone(lead.get("HR PHONE"))[0] == "Valid":
         points += 15
@@ -242,7 +245,7 @@ def confidence_score(lead: Dict, level=None, score=None) -> int:
         points += min(5, max(0.0, float(score)) / 20)
     except (TypeError, ValueError):
         pass
-    return int(max(lo, min(hi, round(points))))
+    return int(round(lo + (hi - lo) * max(0.0, min(100.0, points)) / 100))
 
 
 def _contact_confidence(lead: Dict) -> tuple:
