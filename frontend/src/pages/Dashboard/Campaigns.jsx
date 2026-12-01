@@ -650,6 +650,8 @@ const Campaigns = () => {
   const [showStudio, setShowStudio] = useState(false);
   const [duplicateCampaign, setDuplicateCampaign] = useState(null);
   const [editingId, setEditingId] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
   const [tags, setTags] = useState([]);
   const [segments, setSegments] = useState([]);
   const [optimization, setOptimization] = useState(
@@ -942,16 +944,20 @@ const Campaigns = () => {
     }
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm("Delete this campaign?")) return;
-
+const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      if (expandedId === id) setExpandedId(null);
-      await campaignService.remove(id);
+      if (expandedId === deleteTarget.id) setExpandedId(null);
+      await campaignService.remove(deleteTarget.id);
       toast.success("Campaign deleted");
+      setDeleteTarget(null);
       load();
+      loadOptimization(true);
     } catch (err) {
       toast.error(err?.message || "Delete failed");
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -1537,7 +1543,7 @@ const Campaigns = () => {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => handleDelete(c.id)}
+                                  onClick={() => setDeleteTarget(c)}
                                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-slate-500 transition-colors hover:border-rose-500 hover:text-rose-600 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300"
                                   title="Delete Campaign"
                                 >
@@ -1793,7 +1799,7 @@ const Campaigns = () => {
               />
             </div>
 
-            <div className="mt-6 flex justify-end gap-2 border-t border-slate-100 dark:border-slate-800 pt-4">
+      <div className="mt-6 flex justify-end gap-2 border-t border-slate-100 dark:border-slate-800 pt-4">
               <UptoButton type="button" variant="ghost" onClick={closeEditor}>
                 Cancel
               </UptoButton>
@@ -1802,6 +1808,56 @@ const Campaigns = () => {
               </UptoButton>
             </div>
           </form>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+          onClick={() => !deleting && setDeleteTarget(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-white/60 bg-white/80 p-6 shadow-[0_20px_60px_rgba(15,23,42,0.25)] backdrop-blur-2xl dark:border-white/15 dark:bg-slate-900/80 dark:shadow-[0_20px_60px_rgba(0,0,0,0.60)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-500/20 bg-rose-500/10 text-rose-600 dark:text-rose-400">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Delete campaign?
+                </h3>
+                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                  Are you sure you want to delete{" "}
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    {deleteTarget.name}
+                  </span>
+                  ? This action cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2 border-t border-slate-200/70 pt-4 dark:border-white/10">
+              <UptoButton
+                type="button"
+                variant="ghost"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+              >
+                Cancel
+              </UptoButton>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={confirmDelete}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-md shadow-rose-600/20 transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                <Trash2 className="h-4 w-4" />
+                {deleting ? "Deleting..." : "Delete"}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </UptoPage>
