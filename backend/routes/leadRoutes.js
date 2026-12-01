@@ -39,7 +39,11 @@ const acceptUpload = (req, res, next) =>
 router.post("/ingest", permit("OWNER", "ADMIN", "MEMBER"), acceptUpload, ingestCtrl.startIngest);
 router.get("/ingest/:jobId", permit("OWNER", "ADMIN", "MEMBER"), ingestCtrl.getIngestStatus);
 router.post("/ingest/:jobId/save", permit("OWNER", "ADMIN", "MEMBER"), ingestCtrl.saveIngest);
-
+router.post(
+  "/:id/replies/analyze",
+  permit("OWNER", "ADMIN", "MEMBER"),
+  ctrl.analyzeLeadReply
+);
 router.get("/:id", ctrl.getLeadById);
 router.post("/:id/enrich", permit("OWNER", "ADMIN", "MEMBER"), ctrl.enrichLead);
 router.post(
