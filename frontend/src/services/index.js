@@ -3,6 +3,14 @@ export const leadService = {
   list: (params) => unwrapList(api.get("/leads", { params })),
   stats: () => unwrap(api.get("/leads/stats")),
   get: (id) => unwrap(api.get(`/leads/${id}`)),
+  analyzeReply: (id, body) =>
+  unwrap(
+    api.post(
+      `/leads/${id}/replies/analyze`,
+      { body },
+      { timeout: 70000 }
+    )
+  ),
   enrich: (id) => unwrap(api.post(`/leads/${id}/enrich`)),
   create: (data) => unwrap(api.post("/leads", data)),
   update: (id, data) => unwrap(api.patch(`/leads/${id}`, data)),

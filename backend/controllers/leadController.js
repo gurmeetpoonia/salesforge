@@ -10,7 +10,7 @@ const { incrementUsage, enforcePlanLimit } = require("../services/usageService")
 const { publish } = require("../services/webhookService");
 const leadEnrichmentService = require("../services/leadEnrichmentService");
 const { enrollLeadInActiveCampaigns } = require("../services/campaignAutomationService");
-
+const { analyzeEmailReply } = require("../services/aiEmailService");
 const LEAD_INCLUDE = {
   addedBy: { select: { id: true, name: true, email: true } },
   assignedTo: { select: { id: true, name: true, email: true } },
@@ -539,5 +539,63 @@ const stats = asyncHandler(async (req, res) => {
     topScored,
   });
 });
+const analyzeLeadReply = asyncHandler(async (req, res) => {
+  const leadId = Number(req.params.id);
+  const replyBody = req.body?.body;
 
-module.exports = { createLead, getLeads, getLeadById, enrichLead, updateLead, deleteLead, bulkUpdate, bulkDelete, stats, buildLeadWhere };
+  if (!Number.isInteger(leadId) || leadId <= 0) {
+    throw new AppError("Invalid lead ID.", 400);
+  }
+
+  if (typeof replyBody !== "string" || !replyBody.trim()) {
+    throw new AppError("Please enter the lead's reply.", 400);
+  }
+
+  const lead = await prisma.lead.findFirst({
+    where: { id: leadId, orgId: req.orgId },
+  });
+
+  if (!lead) {
+    throw new AppError("Lead not found.", 404);
+  }
+
+  const analysis = await analyzeEmailReply({
+    replyBody: replyBody.trim(),
+    leadName: lead.name,
+    company: lead.companyName,
+    jobTitle: lead.jobTitle,
+  });
+
+  const savedEvent = await prisma.emailEvent.create({
+    data: {
+      orgId: req.orgId,
+      type: "REPLIED",
+      recipient: lead.email,
+      subject: "Manually added reply",
+      metadata: {
+        body: replyBody.trim(),
+        leadId: lead.id,
+        source: "manual",
+        replyIntelligence: analysis,
+      },
+    },
+  });
+
+  return response.success(res, {
+    eventId: savedEvent.id,
+    ...analysis,
+  });
+});
+module.exports = {
+  createLead,
+  getLeads,
+  getLeadById,
+  enrichLead,
+  updateLead,
+  deleteLead,
+  bulkUpdate,
+  bulkDelete,
+  stats,
+  buildLeadWhere,
+  analyzeLeadReply,
+};
