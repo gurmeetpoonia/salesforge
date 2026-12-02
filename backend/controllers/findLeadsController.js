@@ -104,14 +104,23 @@ const findLeads = asyncHandler(async (req, res) => {
     const { slotStartMs, nextSlotMs, tz } = getSlot();
     const key = slotKey(req.user.id, slotStartMs);
     const ttl = Math.ceil((nextSlotMs - Date.now()) / 1000) + 60;
-    if (!(await redisClient.set(key, "1", { NX: true, EX: ttl }))) {
+    // Fail open: if Redis is down, skip the slot check so Find Leads still works.
+    let redisOk = true;
+    let claimed = null;
+    try {
+      claimed = await redisClient.set(key, "1", { NX: true, EX: ttl });
+    } catch (err) {
+      redisOk = false;
+      console.error("Find Leads slot check skipped (Redis unavailable):", err.message);
+    }
+    if (redisOk && !claimed) {
       return res.status(429).json({
         success: false,
         message: `You already searched in this time slot. Next search opens at ${fmtTime(nextSlotMs, tz)}.`,
         nextSlotAt: new Date(nextSlotMs).toISOString(),
       });
     }
-    claimedKey = key;
+    if (redisOk) claimedKey = key;
   }
 
   let fastapiRes;
@@ -142,6 +151,7 @@ const findLeads = asyncHandler(async (req, res) => {
     fastapiJobId,
     orgId: req.orgId,
     searchType,
+    slotKey: claimedKey, // lets the worker give the slot back if this search fails
   });
 
   return response.success(res, { jobId: job.id });
@@ -150,7 +160,12 @@ const findLeads = asyncHandler(async (req, res) => {
 // 1a. GET /api/leads/find/slot  (can this user start a live search in the current slot?)
 const getFindSlot = asyncHandler(async (req, res) => {
   const { slotStartMs, nextSlotMs, tz } = getSlot();
-  const used = await redisClient.get(slotKey(req.user.id, slotStartMs));
+  let used = false;
+  try {
+    used = Boolean(await redisClient.get(slotKey(req.user.id, slotStartMs)));
+  } catch (err) {
+    console.error("Find Leads slot status skipped (Redis unavailable):", err.message);
+  }
   return response.success(res, { canRun: !used, nextSlotAt: new Date(nextSlotMs).toISOString(), tz });
 });
 

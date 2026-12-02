@@ -104,6 +104,52 @@ const LEAD_SOURCES = [
   { value: "other", label: "Other" },
 ];
 
+// Red "not allowed" cursor for the locked Discover button.
+const NO_CURSOR = (() => {
+  const svg =
+    "<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'>" +
+    "<circle cx='14' cy='14' r='11' fill='white' fill-opacity='0.92' stroke='#dc2626' stroke-width='3'/>" +
+    "<path d='M9.5 9.5l9 9M18.5 9.5l-9 9' stroke='#dc2626' stroke-width='3' stroke-linecap='round'/></svg>";
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 14 14, not-allowed`;
+})();
+
+// Wraps the Discover button. While the slot is used up it shows a red cross cursor
+// and a big, clear card on hover saying when the next slot opens.
+const SlotLockedHint = ({ locked, nextTime, darkMode, align = "right", children }) => {
+  const [hover, setHover] = useState(false);
+  const pos = align === "center" ? "left-1/2 -translate-x-1/2" : "right-0";
+  return (
+    <span
+      className="relative inline-flex"
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+    >
+      {children}
+      {locked && <span className="absolute inset-0 z-10" style={{ cursor: NO_CURSOR }} aria-hidden="true" />}
+      {locked && hover && (
+        <span
+          role="tooltip"
+          className={`absolute ${pos} top-full z-50 mt-2 w-72 rounded-xl border p-4 text-left shadow-2xl ${
+            darkMode ? "border-slate-600 bg-slate-900 text-slate-100" : "border-slate-200 bg-white text-slate-800"
+          }`}
+        >
+          <span className="flex items-center gap-2 text-sm font-semibold text-rose-500">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 6v6l4 2" />
+            </svg>
+            Already searched in this time slot
+          </span>
+          <span className="mt-2 block text-base font-bold text-[#00b5ad]">New time slot opens at {nextTime}</span>
+          <span className={`mt-1 block text-xs ${darkMode ? "text-slate-400" : "text-slate-500"}`}>
+            New leads are searched for automatically every 3 hours.
+          </span>
+        </span>
+      )}
+    </span>
+  );
+};
+
 const Leads = () => {
   const { theme } = useTheme();
   const darkMode = theme === "dark";
@@ -208,14 +254,22 @@ const Leads = () => {
       return null;
     }
   };
+  // When the next slot opens, check again so the button turns on without a page refresh.
+  useEffect(() => {
+    if (!findSlot?.nextSlotAt) return undefined;
+    const wait = new Date(findSlot.nextSlotAt).getTime() - Date.now() + 1000;
+    const timer = setTimeout(() => {
+      refreshSlot();
+    }, Math.min(Math.max(wait, 5000), 2147483647));
+    return () => clearTimeout(timer);
+  }, [findSlot]);
+
   const slotTime = (iso, tz) =>
     iso
       ? new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: tz || "Asia/Kolkata" })
       : "";
-  const slotHint =
-    findSlot && !findSlot.canRun
-      ? `Already searched in this time slot. Next search: ${slotTime(findSlot.nextSlotAt, findSlot.tz)}`
-      : "";
+  const slotLocked = findSlot ? !findSlot.canRun : false;
+  const slotNext = findSlot ? slotTime(findSlot.nextSlotAt, findSlot.tz) : "";
 
   const limit = 20;
 
@@ -355,7 +409,7 @@ const Leads = () => {
 
   // Opening Find Leads: show the saved leads. Only the very first time (nothing saved yet) fill the list once.
   useEffect(() => {
-    if (!showFindLeads) {
+    if (!showFindLeads || !isMember) {
       autoTried.current = false;
       return;
     }
@@ -373,6 +427,13 @@ const Leads = () => {
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showFindLeads]);
+
+  // On opening the Leads page, always open Find Leads so the saved leads are visible after a reload.
+  // The effect above shows the saved leads and starts the live search only when this user's slot is free.
+  useEffect(() => {
+    if (isMember) setShowFindLeads(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Polling for Find Leads
   useEffect(() => {
@@ -957,15 +1018,16 @@ const Leads = () => {
                   {findStatus === "running" ? "Searching..." : findQuery.trim() ? "Search" : "Show all"}
                 </Button>
 
-                <Button
-                  type="button"
-                  onClick={startDiscover}
-                  disabled={findStatus === "running" || discoverStatus === "running" || (findSlot ? !findSlot.canRun : false)}
-                  title={slotHint}
-                  className="bg-slate-700 text-white hover:bg-slate-600"
-                >
-                  {discoverStatus === "running" ? "Discovering..." : "Discover new"}
-                </Button>
+                <SlotLockedHint locked={slotLocked && discoverStatus !== "running"} nextTime={slotNext} darkMode={darkMode} align="right">
+                  <Button
+                    type="button"
+                    onClick={startDiscover}
+                    disabled={findStatus === "running" || discoverStatus === "running" || slotLocked}
+                    className="bg-slate-700 text-white hover:bg-slate-600"
+                  >
+                    {discoverStatus === "running" ? "Discovering..." : "Discover new"}
+                  </Button>
+                </SlotLockedHint>
               </form>
             )}
 
@@ -1017,15 +1079,16 @@ const Leads = () => {
                           : "No saved leads yet."}
                     </p>
                     <p className={`text-xs ${subtext}`}>Discover new leads from the internet. They are saved here first, and you add the ones you want to My Leads.</p>
-                    <Button
-                      type="button"
-                      onClick={startDiscover}
-                      disabled={discoverStatus === "running" || (findSlot ? !findSlot.canRun : false)}
-                      title={slotHint}
-                      className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf]"
-                    >
-                      {discoverStatus === "running" ? "Discovering..." : "Discover new"}
-                    </Button>
+                    <SlotLockedHint locked={slotLocked && discoverStatus !== "running"} nextTime={slotNext} darkMode={darkMode} align="center">
+                      <Button
+                        type="button"
+                        onClick={startDiscover}
+                        disabled={discoverStatus === "running" || slotLocked}
+                        className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf]"
+                      >
+                        {discoverStatus === "running" ? "Discovering..." : "Discover new"}
+                      </Button>
+                    </SlotLockedHint>
                   </div>
                 ) : (
                   <>
@@ -1240,7 +1303,7 @@ const Leads = () => {
                     </>
                   ) : (
                     <span>
-                      New leads are searched for automatically once every 3 hours (12am, 9am, 12pm, 3pm, 6pm, 9pm).
+                      New leads are searched for automatically once every 3 hours (12am, 3am, 6am, 9am, 12pm, 3pm, 6pm, 9pm). You can run one search per slot.
                       {findSlot ? (findSlot.canRun ? " A new search is ready." : ` Next search: ${slotTime(findSlot.nextSlotAt, findSlot.tz)}.`) : ""}
                       {" "}New leads are added to this list. Tick the ones you want and add them to My Leads.
                     </span>

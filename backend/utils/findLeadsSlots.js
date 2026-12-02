@@ -1,7 +1,7 @@
 // Find Leads "discover" slots: a user may start discovery once per slot.
-// Slots start at 12am, 9am, 12pm, 3pm, 6pm and 9pm (12am-9am is one long slot).
+// Slots start every 3 hours: 12am, 3am, 6am, 9am, 12pm, 3pm, 6pm and 9pm.
 // Times use FIND_LEADS_TZ (default Asia/Kolkata).
-const SLOT_START_HOURS = [0, 9, 12, 15, 18, 21];
+const SLOT_START_HOURS = [0, 3, 6, 9, 12, 15, 18, 21];
 const TZ = process.env.FIND_LEADS_TZ || "Asia/Kolkata";
 
 const localParts = (ms) => {

@@ -72,6 +72,8 @@ const worker = new Worker(
 
 worker.on("failed", (job, err) => {
   console.error(`FindLeads Job ${job.id} failed with error:`, err);
+  // The search produced nothing: give the user their time slot back.
+  if (job?.data?.slotKey) redisClient.del(job.data.slotKey).catch(() => {});
 });
 
 module.exports = {
