@@ -832,7 +832,10 @@ const Campaigns = () => {
     } else if (type === "segment") {
       setDraft({
         ...draft,
-        audience: { type: "segment", savedSearchId: segments[0]?.id || "" },
+        audience: {
+          type: "segment",
+          savedSearchId: segments[0]?.id ? Number(segments[0].id) : "",
+        },
       });
     }
   };
@@ -1781,6 +1784,98 @@ const confirmDelete = async () => {
                   <option value="tag">By Tag</option>
                   <option value="segment">By Saved Segment</option>
                 </select>
+
+                {typeof draft.audience === "object" && draft.audience?.type === "status" && (
+                  <div className="pt-1">
+                    <label className={`mb-1 block text-xs font-medium ${s.body}`}>
+                      Lead Status
+                    </label>
+                    <select
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                      value={draft.audience.status || "new"}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          audience: { type: "status", status: e.target.value },
+                        })
+                      }
+                    >
+                      {LEAD_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {typeof draft.audience === "object" && draft.audience?.type === "tag" && (
+                  <div className="pt-1">
+                    <label className={`mb-1 block text-xs font-medium ${s.body}`}>
+                      Select Tag
+                    </label>
+                    {tags.length > 0 ? (
+                      <select
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        value={draft.audience.tagId ?? ""}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            audience: {
+                              type: "tag",
+                              tagId: e.target.value ? Number(e.target.value) : "",
+                            },
+                          })
+                        }
+                      >
+                        <option value="">Choose a tag...</option>
+                        {tags.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        No tags available yet.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {typeof draft.audience === "object" && draft.audience?.type === "segment" && (
+                  <div className="pt-1">
+                    <label className={`mb-1 block text-xs font-medium ${s.body}`}>
+                      Saved Segment
+                    </label>
+                    {segments.length > 0 ? (
+                      <select
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                        value={draft.audience.savedSearchId ?? ""}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            audience: {
+                              type: "segment",
+                              savedSearchId: e.target.value ? Number(e.target.value) : "",
+                            },
+                          })
+                        }
+                      >
+                        <option value="">Choose a saved segment...</option>
+                        {segments.map((seg) => (
+                          <option key={seg.id} value={seg.id}>
+                            {seg.name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        No saved segments available yet.
+                      </p>
+                    )}
+                  </div>
+                )}
               </div>
 
               <UptoInput
