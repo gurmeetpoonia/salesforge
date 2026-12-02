@@ -213,7 +213,7 @@ const tasks = {
             step: enrollment.currentStep,
           });
 
-         // Call the Gemini-powered sender
+          // Call the Gemini-powered sender
           let sendErrorReason = null;
           const sent = await sendCampaignEmail({
             lead: enrollment.lead,
@@ -242,24 +242,6 @@ const tasks = {
                 data: { status: "FAILED", nextRunAt: null, retryCount: currentRetries },
               });
 
-              await prisma.emailEvent.create({
-                data: {
-                  orgId: enrollment.sequence.orgId,
-                  type: "BOUNCED",
-                  recipient: enrollment.email,
-                  subject: campaign.name || "Campaign Email",
-                  messageId: `fail-${Date.now()}-${enrollment.id}`,
-                  metadata: {
-                    sequenceId: enrollment.sequenceId,
-                    campaignId: campaign.id,
-                    enrollmentId: enrollment.id,
-                    leadId: enrollment.leadId || null,
-                    step: enrollment.currentStep,
-                    error: sendErrorReason || `Delivery failed after ${currentRetries} attempts`,
-                  },
-                },
-              });
-
               logger.error("job.sequence.enrollment_failed_permanently", {
                 enrollmentId: enrollment.id,
                 email: enrollment.email,
@@ -267,7 +249,6 @@ const tasks = {
                 maxAllowed: MAX_CAMPAIGN_RETRY_ATTEMPTS,
                 error: sendErrorReason,
               });
-          
             } else {
               // 3m, 6m, 12m, ... capped at 60 minutes.
               const backoffMinutes = Math.min(baseRetryMinutes * 2 ** (currentRetries - 1), 60);
