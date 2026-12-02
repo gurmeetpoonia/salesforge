@@ -537,6 +537,7 @@ const analyzeReplyWithKeywords = (replyBody) => {
       : compactReply;
 
   return {
+    analysisSource: "keyword_fallback",
     intent,
     sentiment,
     rejectionReason,
@@ -654,6 +655,7 @@ Rules:
     }
 
     return {
+      analysisSource: "gemini",
       intent: result.intent,
       sentiment: result.sentiment,
       rejectionReason:
@@ -666,6 +668,7 @@ Rules:
       suggestedAction: result.suggestedAction.trim(),
       suggestedReply: result.suggestedReply.trim(),
     };
+
   } catch (error) {
     // Log status details to distinguish 503 errors from 404 model errors.
     console.error("[AI Reply Intelligence] Gemini failed:", {
