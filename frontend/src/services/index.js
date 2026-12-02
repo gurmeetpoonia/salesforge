@@ -40,6 +40,7 @@ export const leadService = {
   candidates: (search = "") => unwrap(api.get("/leads/find/candidates", { params: search ? { search } : {} })),
   dismissCandidates: (keys) => unwrap(api.post("/leads/find/candidates/dismiss", { keys })),
   getFindStatus: (jobId) => unwrap(api.get(`/leads/find/${jobId}`)),
+  findSlot: () => unwrap(api.get("/leads/find/slot")),
   confirmFind: (jobId, selectedLeads) => unwrap(api.post(`/leads/find/${jobId}/confirm`, { selectedLeads })),
   exportUrl: (filters = {}) => {
     const q = new URLSearchParams(Object.fromEntries(Object.entries(filters).filter(([_, v]) => v !== "" && v !== null)));

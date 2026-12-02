@@ -10,6 +10,12 @@ const { listCandidates, markAdded, dismissCandidates } = require("../services/fi
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
 const { AppError } = require("../middleware/errorHandler");
+const { getSlot } = require("../utils/findLeadsSlots");
+
+// One Redis key per user and slot; it expires when the slot ends.
+const slotKey = (userId, startMs) => `find-leads-slot:${userId}:${startMs}`;
+const fmtTime = (ms, tz) =>
+  new Date(ms).toLocaleTimeString("en-IN", { timeZone: tz, hour: "numeric", minute: "2-digit", hour12: true });
 
 const SCRAPER_API_URL = (
   process.env.JOB_SCRAPER_URL ||
@@ -92,6 +98,22 @@ const findLeads = asyncHandler(async (req, res) => {
     throw new AppError("searchQuery is required", 400);
   }
 
+  // "discover" (the live search) may run once per user per time slot.
+  let claimedKey = null;
+  if (searchType === "discover") {
+    const { slotStartMs, nextSlotMs, tz } = getSlot();
+    const key = slotKey(req.user.id, slotStartMs);
+    const ttl = Math.ceil((nextSlotMs - Date.now()) / 1000) + 60;
+    if (!(await redisClient.set(key, "1", { NX: true, EX: ttl }))) {
+      return res.status(429).json({
+        success: false,
+        message: `You already searched in this time slot. Next search opens at ${fmtTime(nextSlotMs, tz)}.`,
+        nextSlotAt: new Date(nextSlotMs).toISOString(),
+      });
+    }
+    claimedKey = key;
+  }
+
   let fastapiRes;
 
   try {
@@ -106,6 +128,7 @@ const findLeads = asyncHandler(async (req, res) => {
     );
   } catch (error) {
     console.error("Scraper start failed:", error.message);
+    if (claimedKey) await redisClient.del(claimedKey).catch(() => {});
 
     throw new AppError(
       "Could not reach the scraper service. It may be waking up, please try again in a minute.",
@@ -122,6 +145,13 @@ const findLeads = asyncHandler(async (req, res) => {
   });
 
   return response.success(res, { jobId: job.id });
+});
+
+// 1a. GET /api/leads/find/slot  (can this user start a live search in the current slot?)
+const getFindSlot = asyncHandler(async (req, res) => {
+  const { slotStartMs, nextSlotMs, tz } = getSlot();
+  const used = await redisClient.get(slotKey(req.user.id, slotStartMs));
+  return response.success(res, { canRun: !used, nextSlotAt: new Date(nextSlotMs).toISOString(), tz });
 });
 
 // 1b. GET /api/leads/find/candidates?search=  (instant: read from the database, no scraper)
@@ -391,6 +421,7 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
+  getFindSlot,
   dismissFindCandidates,
   getCandidates,
   findLeads,

@@ -196,6 +196,27 @@ const Leads = () => {
   const findStartedAt = useRef(0);
   const discoverBefore = useRef(new Set());
 
+  // Time-slot rule: one live search per user per slot (the server enforces it).
+  const [findSlot, setFindSlot] = useState(null); // { canRun, nextSlotAt, tz }
+  const autoTried = useRef(false);
+  const refreshSlot = async () => {
+    try {
+      const s = await leadService.findSlot();
+      setFindSlot(s);
+      return s;
+    } catch {
+      return null;
+    }
+  };
+  const slotTime = (iso, tz) =>
+    iso
+      ? new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: tz || "Asia/Kolkata" })
+      : "";
+  const slotHint =
+    findSlot && !findSlot.canRun
+      ? `Already searched in this time slot. Next search: ${slotTime(findSlot.nextSlotAt, findSlot.tz)}`
+      : "";
+
   const limit = 20;
 
   const heading = darkMode ? "text-white" : "text-slate-900";
@@ -334,10 +355,21 @@ const Leads = () => {
 
   // Opening Find Leads: show the saved leads. Only the very first time (nothing saved yet) fill the list once.
   useEffect(() => {
-    if (!showFindLeads) return;
+    if (!showFindLeads) {
+      autoTried.current = false;
+      return;
+    }
+    if (autoTried.current) return; // React StrictMode runs effects twice in dev
+    autoTried.current = true;
     (async () => {
       const res = await loadCandidates(findQuery.trim());
-      if (res && !res.seeded && !findQuery.trim()) startFind(null, "*");
+      if (res && !res.seeded && !findQuery.trim()) {
+        startFind(null, "*");
+        return;
+      }
+      // Run the live search by itself when this user's slot is still free.
+      const slot = await refreshSlot();
+      if (res && slot?.canRun) startDiscover(res.leads || []);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showFindLeads]);
@@ -426,17 +458,20 @@ const Leads = () => {
   const leadKey = (l) => findEmail(l) || String(l["JOB URL"] || l["COMPANY"] || "");
 
   // Discover new leads from LinkedIn, other job sites and company websites (free, no Apollo)
-  const startDiscover = async () => {
+  const startDiscover = async (knownLeads) => {
     try {
       setDiscoverStatus("running");
       setDiscoverNote("");
       setDiscoverCount(0);
-      discoverBefore.current = new Set(findResults.map(leadKey));
+      discoverBefore.current = new Set((Array.isArray(knownLeads) ? knownLeads : findResults).map(leadKey));
       const res = await leadService.find(findQuery.trim() || "*", "discover");
       setDiscoverJobId(res.jobId);
+      refreshSlot();
     } catch (err) {
-      setDiscoverStatus("error");
-      toast.error(err.message || "Could not start discovery");
+      const slotUsed = /time slot/i.test(err.message || "");
+      setDiscoverStatus(slotUsed ? "idle" : "error");
+      refreshSlot();
+      if (!slotUsed) toast.error(err.message || "Could not start discovery");
     }
   };
 
@@ -925,7 +960,8 @@ const Leads = () => {
                 <Button
                   type="button"
                   onClick={startDiscover}
-                  disabled={findStatus === "running" || discoverStatus === "running"}
+                  disabled={findStatus === "running" || discoverStatus === "running" || (findSlot ? !findSlot.canRun : false)}
+                  title={slotHint}
                   className="bg-slate-700 text-white hover:bg-slate-600"
                 >
                   {discoverStatus === "running" ? "Discovering..." : "Discover new"}
@@ -984,7 +1020,8 @@ const Leads = () => {
                     <Button
                       type="button"
                       onClick={startDiscover}
-                      disabled={discoverStatus === "running"}
+                      disabled={discoverStatus === "running" || (findSlot ? !findSlot.canRun : false)}
+                      title={slotHint}
                       className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf]"
                     >
                       {discoverStatus === "running" ? "Discovering..." : "Discover new"}
@@ -1194,6 +1231,21 @@ const Leads = () => {
 
                   </>
                 )}
+
+                <div className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-xs ${glassTable} ${subtext}`}>
+                  {discoverStatus === "running" ? (
+                    <>
+                      <span className="mt-0.5 h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-teal-500 border-t-transparent" />
+                      <span>Finding new leads and adding them to this list...</span>
+                    </>
+                  ) : (
+                    <span>
+                      New leads are searched for automatically once every 3 hours (12am, 9am, 12pm, 3pm, 6pm, 9pm).
+                      {findSlot ? (findSlot.canRun ? " A new search is ready." : ` Next search: ${slotTime(findSlot.nextSlotAt, findSlot.tz)}.`) : ""}
+                      {" "}New leads are added to this list. Tick the ones you want and add them to My Leads.
+                    </span>
+                  )}
+                </div>
               </div>
             )}
             </div>
