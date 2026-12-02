@@ -1440,8 +1440,8 @@ const Leads = () => {
           ) : items.length === 0 ? (
             <EmptyState
               icon={Target}
-              title="No leads match your filters"
-              body="Try clearing filters or importing a CSV."
+              title="No leads found yet"
+              body="Click Find Leads or upload a CSV to get started."
             />
           ) : (
             <div className={`overflow-x-auto transition-opacity ${loading ? "opacity-60" : ""}`}>
