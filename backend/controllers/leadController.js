@@ -551,6 +551,12 @@ const analyzeLeadReply = asyncHandler(async (req, res) => {
     throw new AppError("Please enter the lead's reply.", 400);
   }
 
+  const trimmedReplyBody = replyBody.trim();
+
+  if (trimmedReplyBody.length > 5000) {
+    throw new AppError("Reply must be 5,000 characters or fewer.", 400);
+  }
+
   const lead = await prisma.lead.findFirst({
     where: { id: leadId, orgId: req.orgId },
   });
@@ -560,7 +566,7 @@ const analyzeLeadReply = asyncHandler(async (req, res) => {
   }
 
   const analysis = await analyzeEmailReply({
-    replyBody: replyBody.trim(),
+    replyBody: trimmedReplyBody,
     leadName: lead.name,
     company: lead.companyName,
     jobTitle: lead.jobTitle,
@@ -573,7 +579,7 @@ const analyzeLeadReply = asyncHandler(async (req, res) => {
       recipient: lead.email,
       subject: "Manually added reply",
       metadata: {
-        body: replyBody.trim(),
+        body: trimmedReplyBody,
         leadId: lead.id,
         source: "manual",
         replyIntelligence: analysis,
