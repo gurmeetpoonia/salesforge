@@ -650,8 +650,6 @@ const Campaigns = () => {
   const [showStudio, setShowStudio] = useState(false);
   const [duplicateCampaign, setDuplicateCampaign] = useState(null);
   const [editingId, setEditingId] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
-  const [deleting, setDeleting] = useState(false);
   const [tags, setTags] = useState([]);
   const [segments, setSegments] = useState([]);
   const [optimization, setOptimization] = useState(
@@ -663,6 +661,8 @@ const Campaigns = () => {
   const [leadsByCampaign, setLeadsByCampaign] = useState({});
   const [loadingLeads, setLoadingLeads] = useState(false);
   const [leadPage, setLeadPage] = useState(0);
+  const [leadSearch, setLeadSearch] = useState("");
+  const [leadStatusFilter, setLeadStatusFilter] = useState("all");
 
   // Filter, search & sort states for Your Campaigns (preserved across 5s live refresh)
   const [statusFilter, setStatusFilter] = useState("all");
@@ -944,20 +944,16 @@ const Campaigns = () => {
     }
   };
 
-const confirmDelete = async () => {
-    if (!deleteTarget) return;
-    setDeleting(true);
+  const handleDelete = async (id) => {
+    if (!window.confirm("Delete this campaign?")) return;
+
     try {
-      if (expandedId === deleteTarget.id) setExpandedId(null);
-      await campaignService.remove(deleteTarget.id);
+      if (expandedId === id) setExpandedId(null);
+      await campaignService.remove(id);
       toast.success("Campaign deleted");
-      setDeleteTarget(null);
       load();
-      loadOptimization(true);
     } catch (err) {
       toast.error(err?.message || "Delete failed");
-    } finally {
-      setDeleting(false);
     }
   };
 
@@ -969,6 +965,9 @@ const confirmDelete = async () => {
 
     const campaign = items.find((c) => c.id === campaignId);
     setLeadPage(0);
+    setLeadSearch("");
+    setLeadStatusFilter("all");
+
     setExpandedId(campaignId);
     setLoadingLeads(true);
 
@@ -1543,7 +1542,7 @@ const confirmDelete = async () => {
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setDeleteTarget(c)}
+                                  onClick={() => handleDelete(c.id)}
                                   className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 bg-white/70 text-slate-500 transition-colors hover:border-rose-500 hover:text-rose-600 dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300"
                                   title="Delete Campaign"
                                 >
@@ -1586,7 +1585,27 @@ const confirmDelete = async () => {
 
                                 {leadsByCampaign[c.id]?.length ? (
                                   (() => {
-                                    const all = leadsByCampaign[c.id];
+                                                                        const rawAll = leadsByCampaign[c.id];
+                                    const lq = leadSearch.trim().toLowerCase();
+                                    const all = rawAll.filter((l) => {
+                                      const st = l.enrollmentStatus || "SCHEDULED";
+                                      const isFailed = st === "FAILED" || st === "BOUNCED";
+                                      const isSent = (l.emailsSent || 0) > 0;
+                                      if (leadStatusFilter === "sent" && !isSent) return false;
+                                      if (leadStatusFilter === "failed" && !isFailed) return false;
+                                      if (leadStatusFilter === "not_sent" && (isSent || isFailed))
+                                        return false;
+                                      if (
+                                        lq &&
+                                        !(l.name || "").toLowerCase().includes(lq) &&
+                                        !(l.email || "").toLowerCase().includes(lq) &&
+                                        !(l.companyName || "").toLowerCase().includes(lq)
+                                      ) {
+                                        return false;
+                                      }
+                                      return true;
+                                    });
+
                                     const pages = Math.max(
                                       1,
                                       Math.ceil(all.length / LEADS_PER_PAGE)
@@ -1605,6 +1624,47 @@ const confirmDelete = async () => {
                                       });
                                     return (
                                       <>
+                                                                              <div className="mb-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                                          <div className="relative min-w-[200px] flex-1 max-w-xs">
+                                            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                                            <input
+                                              type="text"
+                                              value={leadSearch}
+                                              onChange={(e) => {
+                                                setLeadSearch(e.target.value);
+                                                setLeadPage(0);
+                                              }}
+                                              placeholder="Search lead name, email, company…"
+                                              className="w-full rounded-xl border border-slate-200/80 bg-white/80 py-1.5 pl-8 pr-3 text-xs text-slate-800 outline-none transition focus:border-teal-500 focus:ring-2 focus:ring-teal-500/20 dark:border-white/10 dark:bg-white/[0.06] dark:text-slate-100 dark:placeholder:text-slate-400"
+                                            />
+                                          </div>
+
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            {[
+                                              { id: "all", label: "All" },
+                                              { id: "sent", label: "Sent" },
+                                              { id: "not_sent", label: "Not Sent" },
+                                              { id: "failed", label: "Failed" },
+                                            ].map((tab) => (
+                                              <button
+                                                key={tab.id}
+                                                type="button"
+                                                onClick={() => {
+                                                  setLeadStatusFilter(tab.id);
+                                                  setLeadPage(0);
+                                                }}
+                                                className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition ${
+                                                  leadStatusFilter === tab.id
+                                                    ? "bg-teal-600 text-white shadow-sm"
+                                                    : "border border-slate-200/80 bg-white/70 text-slate-600 hover:bg-white dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300"
+                                                }`}
+                                              >
+                                                {tab.label}
+                                              </button>
+                                            ))}
+                                          </div>
+                                        </div>
+
                                         <div className="overflow-hidden rounded-xl border border-slate-200/60 dark:border-white/10">
                                           <table className="w-full text-xs">
                                             <thead className="bg-white/40 text-left font-semibold uppercase tracking-wide text-slate-500 dark:bg-white/5 dark:text-slate-400">
@@ -1781,6 +1841,73 @@ const confirmDelete = async () => {
                   <option value="tag">By Tag</option>
                   <option value="segment">By Saved Segment</option>
                 </select>
+                                  {draft.audience?.type === "status" && (
+                  <select
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    value={draft.audience?.status || "new"}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        audience: { type: "status", status: e.target.value },
+                      })
+                    }
+                  >
+                    {LEAD_STATUS_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {draft.audience?.type === "tag" && (
+                  <select
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    value={draft.audience?.tagId || ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        audience: {
+                          type: "tag",
+                          tagId: e.target.value ? Number(e.target.value) : "",
+                        },
+                      })
+                    }
+                    required
+                  >
+                    <option value="">Select a tag…</option>
+                    {tags.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {draft.audience?.type === "segment" && (
+                  <select
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    value={draft.audience?.savedSearchId || ""}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        audience: {
+                          type: "segment",
+                          savedSearchId: e.target.value,
+                        },
+                      })
+                    }
+                    required
+                  >
+                    <option value="">Select a saved segment…</option>
+                    {segments.map((seg) => (
+                      <option key={seg.id} value={seg.id}>
+                        {seg.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
               </div>
 
               <UptoInput
@@ -1799,7 +1926,7 @@ const confirmDelete = async () => {
               />
             </div>
 
-      <div className="mt-6 flex justify-end gap-2 border-t border-slate-100 dark:border-slate-800 pt-4">
+            <div className="mt-6 flex justify-end gap-2 border-t border-slate-100 dark:border-slate-800 pt-4">
               <UptoButton type="button" variant="ghost" onClick={closeEditor}>
                 Cancel
               </UptoButton>
@@ -1808,56 +1935,6 @@ const confirmDelete = async () => {
               </UptoButton>
             </div>
           </form>
-        </div>
-      )}
-
-      {deleteTarget && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
-          onClick={() => !deleting && setDeleteTarget(null)}
-        >
-          <div
-            className="w-full max-w-md rounded-2xl border border-white/60 bg-white/80 p-6 shadow-[0_20px_60px_rgba(15,23,42,0.25)] backdrop-blur-2xl dark:border-white/15 dark:bg-slate-900/80 dark:shadow-[0_20px_60px_rgba(0,0,0,0.60)]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-500/20 bg-rose-500/10 text-rose-600 dark:text-rose-400">
-                <Trash2 className="h-5 w-5" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Delete campaign?
-                </h3>
-                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                  Are you sure you want to delete{" "}
-                  <span className="font-semibold text-slate-900 dark:text-white">
-                    {deleteTarget.name}
-                  </span>
-                  ? This action cannot be undone.
-                </p>
-              </div>
-            </div>
-
-            <div className="mt-6 flex justify-end gap-2 border-t border-slate-200/70 pt-4 dark:border-white/10">
-              <UptoButton
-                type="button"
-                variant="ghost"
-                disabled={deleting}
-                onClick={() => setDeleteTarget(null)}
-              >
-                Cancel
-              </UptoButton>
-              <button
-                type="button"
-                disabled={deleting}
-                onClick={confirmDelete}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-md shadow-rose-600/20 transition hover:bg-rose-700 disabled:opacity-50"
-              >
-                <Trash2 className="h-4 w-4" />
-                {deleting ? "Deleting..." : "Delete"}
-              </button>
-            </div>
-          </div>
         </div>
       )}
     </UptoPage>
