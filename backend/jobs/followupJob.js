@@ -214,10 +214,14 @@ const tasks = {
           });
 
           // Call the Gemini-powered sender
+          let sendErrorReason = null;
           const sent = await sendCampaignEmail({
             lead: enrollment.lead,
             campaign,
             enrollment,
+            onError: (msg) => {
+              sendErrorReason = msg;
+            },
           });
 
           if (!sent) {
@@ -225,6 +229,7 @@ const tasks = {
               enrollmentId: enrollment.id,
               email: enrollment.email,
               step: enrollment.currentStep,
+              error: sendErrorReason,
             });
 
             // Retry with increasing backoff, then give up and mark the enrollment FAILED.
@@ -242,6 +247,7 @@ const tasks = {
                 email: enrollment.email,
                 attempts: currentRetries,
                 maxAllowed: MAX_CAMPAIGN_RETRY_ATTEMPTS,
+                error: sendErrorReason,
               });
             } else {
               // 3m, 6m, 12m, ... capped at 60 minutes.
