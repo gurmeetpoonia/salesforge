@@ -1049,32 +1049,51 @@ const getEnrolledLeads = asyncHandler(async (req, res) => {
     : [];
   const leadById = new Map(leads.map((l) => [l.id, l]));
 
-  const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
-  const sentEvents = enrolledEmails.length
+const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
+  const emailEvents = enrolledEmails.length
     ? await prisma.emailEvent.findMany({
         where: {
           orgId: req.orgId,
-          type: "SENT",
+          type: { in: ["SENT", "BOUNCED"] },
           recipient: { in: enrolledEmails },
           OR: [
             { metadata: { path: ["sequenceId"], equals: sequence.id } },
             { subject: campaign.name },
           ],
         },
-        select: { recipient: true, createdAt: true },
+        select: { type: true, recipient: true, metadata: true, createdAt: true },
+        orderBy: { createdAt: "desc" },
       })
     : [];
+
   const sentByEmail = new Map();
-  for (const ev of sentEvents) {
-    const cur = sentByEmail.get(ev.recipient) || { count: 0, last: null };
-    cur.count += 1;
-    if (!cur.last || ev.createdAt > cur.last) cur.last = ev.createdAt;
-    sentByEmail.set(ev.recipient, cur);
+  const errorByEmail = new Map();
+  for (const ev of emailEvents) {
+    if (ev.type === "SENT") {
+      const cur = sentByEmail.get(ev.recipient) || { count: 0, last: null };
+      cur.count += 1;
+      if (!cur.last || ev.createdAt > cur.last) cur.last = ev.createdAt;
+      sentByEmail.set(ev.recipient, cur);
+    } else if (ev.type === "BOUNCED" && !errorByEmail.has(ev.recipient)) {
+      const meta = ev.metadata && typeof ev.metadata === "object" ? ev.metadata : {};
+      const reason =
+        meta.error || meta.reason || meta.diagnosticCode || meta.message || null;
+      if (reason) errorByEmail.set(ev.recipient, String(reason));
+    }
   }
 
   const result = enrollments.map((enrollment) => {
     const lead = enrollment.leadId ? leadById.get(enrollment.leadId) : null;
     const sentInfo = sentByEmail.get(enrollment.email);
+    const isFailed = enrollment.status === "FAILED" || enrollment.status === "BOUNCED";
+    const recordedError = errorByEmail.get(enrollment.email) || null;
+    const failureReason = isFailed
+      ? recordedError ||
+        (enrollment.status === "BOUNCED"
+          ? "Email bounced by recipient mail server"
+          : `Email delivery failed after ${enrollment.retryCount || 3} attempts`)
+      : null;
+
     return {
       emailsSent: sentInfo?.count || 0,
       lastSentAt: sentInfo?.last || null,
@@ -1085,6 +1104,8 @@ const getEnrolledLeads = asyncHandler(async (req, res) => {
       companyName: lead?.companyName || null,
       leadStatus: lead?.status || null,
       enrollmentStatus: enrollment.status,
+      error: failureReason,
+      failureReason,
       currentStep: enrollment.currentStep,
       totalSteps: Array.isArray(enrollment.steps) ? enrollment.steps.length : 0,
       startedAt: enrollment.startedAt,
@@ -1093,7 +1114,8 @@ const getEnrolledLeads = asyncHandler(async (req, res) => {
   });
 
   return response.success(res, { campaignName: campaign.name, leads: result });
-});
+  });
+
 
 const generateDrafts = asyncHandler(async (req, res) => {
   const { campaignName, prompt, tone, goal, valueProposition, audienceLabel, lead } = req.body || {};
