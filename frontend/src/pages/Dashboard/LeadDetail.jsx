@@ -26,6 +26,8 @@ const LeadDetail = () => {
   const [task, setTask] = useState({ title: "", priority: "MEDIUM" });
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({});
+  const [manualReply, setManualReply] = useState("");
+  const [analyzingReply, setAnalyzingReply] = useState(false);
 
   const handleEnrichLead = async () => {
     setEnriching(true);
@@ -55,6 +57,28 @@ const LeadDetail = () => {
   useEffect(() => { load(); }, [id]);
 
   const appendVoiceText = (text) => setNote((prev) => (prev ? `${prev.trimEnd()} ` : "") + text);
+
+  const handleAnalyzeReply = async () => {
+    const body = manualReply.trim();
+    if (!body) return;
+
+    setAnalyzingReply(true);
+    try {
+      await leadService.analyzeReply(id, body);
+      setManualReply("");
+
+      const refreshedLead = await leadService.get(id);
+      setLead(refreshedLead);
+      setDraft(refreshedLead);
+
+      toast.success("Reply analyzed successfully");
+    } catch (e) {
+      toast.error(e.message || "Failed to analyze reply");
+    } finally {
+      setAnalyzingReply(false);
+    }
+  };
+
 
   const refreshTags = async () => {
     try {
@@ -565,6 +589,32 @@ const LeadDetail = () => {
   />
 
   <UptoCard>
+    <div className="mb-5 space-y-3">
+      <label className={`block text-sm font-medium ${s.heading}`}>
+        Analyze a lead reply
+      </label>
+      <textarea
+        value={manualReply}
+        onChange={(e) => setManualReply(e.target.value)}
+        placeholder="Paste the reply received from this lead..."
+        rows={4}
+        disabled={analyzingReply}
+        className={`w-full rounded-xl border p-3 text-sm outline-none focus:ring-2 focus:ring-teal-500 ${
+          darkMode
+            ? "border-slate-700 bg-slate-900 text-slate-100 placeholder:text-slate-500"
+            : "border-slate-200 bg-white text-slate-900 placeholder:text-slate-400"
+        }`}
+      />
+      <div className="flex justify-end">
+        <UptoButton
+          onClick={handleAnalyzeReply}
+          disabled={analyzingReply || !manualReply.trim()}
+        >
+          <Bot className={`h-4 w-4 ${analyzingReply ? "animate-pulse" : ""}`} />
+          {analyzingReply ? "Analyzing Reply..." : "Analyze Reply"}
+        </UptoButton>
+      </div>
+    </div>
     {lead.replyIntelligence?.length ? (
       <div className="space-y-4">
         {lead.replyIntelligence.map((reply) => (
@@ -582,6 +632,11 @@ const LeadDetail = () => {
               <UptoBadge tone="info">
                 {reply.sentiment || "NEUTRAL"}
               </UptoBadge>
+              {reply.analysisSource === "keyword_fallback" && (
+                <UptoBadge tone="warning">
+                  Keyword-based fallback
+                </UptoBadge>
+              )}
 
               <span className={`text-xs ${s.muted}`}>
                 {new Date(reply.createdAt).toLocaleString()}
@@ -595,6 +650,16 @@ const LeadDetail = () => {
                 </p>
                 <p className={`mt-1 whitespace-pre-wrap text-sm ${s.body}`}>
                   {reply.body}
+                </p>
+              </div>
+            )}
+            {reply.rejectionReason && (
+              <div className="mt-3">
+                <p className={`text-xs font-medium ${s.muted}`}>
+                  Rejection Reason
+                </p>
+                <p className={`mt-1 text-sm ${s.body}`}>
+                  {reply.rejectionReason}
                 </p>
               </div>
             )}
