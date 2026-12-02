@@ -159,12 +159,14 @@ const verifyConnection = async () => {
  * @param {object} opts.enrollment
  * @returns {Promise<boolean>}
  */
-const sendCampaignEmail = async ({ lead, campaign, enrollment }) => {
+const sendCampaignEmail = async ({ lead, campaign, enrollment, onError }) => {
 const recipientEmail = lead?.email || enrollment?.email;
 
 if (!recipientEmail) {
-console.warn("[EmailService] Campaign email skipped: recipient email missing.");
-return false;
+  const msg = "Recipient email missing";
+  console.warn("[EmailService] Campaign email skipped: recipient email missing.");
+  if (typeof onError === "function") onError(msg);
+  return false;
 }
 
 try {
@@ -240,19 +242,25 @@ const escapeHtml = (value) => String(value)
   .replace(/"/g, "&quot;")
   .replace(/'/g, "&#39;");
 
-return await send({
+const sentOk = await send({
   to: recipientEmail,
   subject: generated.subject,
   html: escapeHtml(generated.body).replace(/\r?\n/g, "<br>"),
   text: generated.body,
 });
 
+if (!sentOk && typeof onError === "function") {
+  onError("SMTP server rejected or failed to deliver email");
+}
+
+return sentOk;
+
 } catch (error) {
-console.error(
-"[EmailService] Campaign email send failed:",
-error.message || error
-);
-return false;
+  const errMsg = error?.message || String(error);
+  console.error("[EmailService] Campaign email send failed:", errMsg);
+  if (typeof onError === "function") onError(errMsg);
+  return false;
+
 }
 };
 module.exports = {
