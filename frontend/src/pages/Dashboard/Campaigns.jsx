@@ -966,6 +966,17 @@ const confirmDelete = async () => {
     }
   };
 
+  useEffect(() => {
+    if (!deleteTarget) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape" && !deleting) {
+        setDeleteTarget(null);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [deleteTarget, deleting]);
+
   const toggleLeads = async (campaignId) => {
     if (expandedId === campaignId) {
       setExpandedId(null);
@@ -2046,18 +2057,22 @@ const confirmDelete = async () => {
           onClick={() => !deleting && setDeleteTarget(null)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-campaign-title"
+            aria-describedby="delete-campaign-description"
             className="w-full max-w-md rounded-2xl border border-white/60 bg-white/80 p-6 shadow-[0_20px_60px_rgba(15,23,42,0.25)] backdrop-blur-2xl dark:border-white/15 dark:bg-slate-900/80 dark:shadow-[0_20px_60px_rgba(0,0,0,0.60)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start gap-3">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-500/20 bg-rose-500/10 text-rose-600 dark:text-rose-400">
-                <Trash2 className="h-5 w-5" />
+                <Trash2 className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                <h3 id="delete-campaign-title" className="text-base font-bold text-slate-900 dark:text-white">
                   Delete campaign?
                 </h3>
-                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                <p id="delete-campaign-description" className="mt-1 text-sm text-slate-600 dark:text-slate-300">
                   Are you sure you want to delete{" "}
                   <span className="font-semibold text-slate-900 dark:text-white">
                     {deleteTarget.name}
@@ -2082,7 +2097,7 @@ const confirmDelete = async () => {
                 onClick={confirmDelete}
                 className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-sm font-semibold text-white shadow-md shadow-rose-600/20 transition hover:bg-rose-700 disabled:opacity-50"
               >
-                <Trash2 className="h-4 w-4" />
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
                 {deleting ? "Deleting..." : "Delete"}
               </button>
             </div>
