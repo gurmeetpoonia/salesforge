@@ -11,6 +11,7 @@ const { publish } = require("../services/webhookService");
 const leadEnrichmentService = require("../services/leadEnrichmentService");
 const { enrollLeadInActiveCampaigns } = require("../services/campaignAutomationService");
 const { analyzeEmailReply } = require("../services/aiEmailService");
+const { getNextBestAction } = require("../services/nextBestActionService");
 const LEAD_INCLUDE = {
   addedBy: { select: { id: true, name: true, email: true } },
   assignedTo: { select: { id: true, name: true, email: true } },
@@ -208,12 +209,26 @@ const getLeadById = asyncHandler(async (req, res) => {
     orderBy: { createdAt: "desc" },
     take: 10,
   });
+  const latestSent = await prisma.emailEvent.findFirst({
+    where: {
+      orgId: req.orgId,
+      recipient: lead.email,
+      type: "SENT",
+    },
+    orderBy: { createdAt: "desc" },
+  });
+
+  const nextBestAction = getNextBestAction({
+    latestReply: replyEvents[0] || null,
+    latestSent,
+  });
 
   const enrichment = lead.scoreDetails?.enrichment || lead.engagement?.enrichment || null;
 
   return response.success(res, {
     ...lead,
     enrichment,
+    nextBestAction,
     replyIntelligence: replyEvents.map((event) => ({
       eventId: event.id,
       subject: event.subject,

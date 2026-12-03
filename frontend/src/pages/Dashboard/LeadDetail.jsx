@@ -580,13 +580,44 @@ const LeadDetail = () => {
           )}
         </UptoCard>
       </div>
+        {lead.nextBestAction && (
+        <div
+          className={`mt-4 rounded-xl border p-4 ${
+            darkMode
+              ? "border-teal-800/60 bg-teal-950/20"
+              : "border-teal-200 bg-teal-50/70"
+          }`}
+        >
+          <div className="flex items-center gap-2 mb-2">
+            <Sparkles className="h-4 w-4 text-teal-500" />
+            <h3 className={`text-sm font-semibold ${s.heading}`}>
+              Next Best Action
+            </h3>
+          </div>
+
+          <p className={`text-sm font-semibold ${s.heading}`}>
+            {lead.nextBestAction.title}
+          </p>
+
+          <p className={`mt-1 text-sm ${s.muted}`}>
+            {lead.nextBestAction.suggestion}
+          </p>
+
+          {lead.nextBestAction.reminderAt && (
+            <p className={`mt-2 text-xs font-medium ${s.heading}`}>
+              Suggested reminder date:{" "}
+              {new Date(lead.nextBestAction.reminderAt).toLocaleDateString()}
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="mt-4">
-  <UptoSectionHeading
-    label="Reply Intelligence"
-    hint={`${lead.replyIntelligence?.length || 0} replies`}
-    darkMode={darkMode}
-  />
+        <UptoSectionHeading
+          label="Reply Intelligence"
+          hint={`${lead.replyIntelligence?.length || 0} replies`}
+          darkMode={darkMode}
+        />
 
   <UptoCard>
     <div className="mb-5 space-y-3">
