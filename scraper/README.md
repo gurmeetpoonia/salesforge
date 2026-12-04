@@ -100,3 +100,49 @@ Check a key with `python apollo_client.py --domain example.com`. In Docker add t
 - Companies are crawled in parallel: `DISCOVERY_WORKERS` (8), `DISCOVERY_MAX_COMPANIES` (40), `DISCOVERY_TIME_BUDGET` seconds (60); partial results are kept when the budget ends.
 - A named person with a personal email ranks first, then other personal emails, then HR mailboxes, then shared mailboxes.
 - `ACCEPT_HR_MAILBOX=1` (set in docker-compose) makes hr@ / careers@ / jobs@ / recruitment@ / talent@ count as valid emails, labelled "HR mailbox". info@, support@, sales@, admin@ and other shared mailboxes are never accepted. `0` (the code default) keeps the strict rule: only individual emails.
+## Lead confidence and score
+
+Each lead gets a **confidence level** (how sure we are the lead can be reached) and a **0-100 confidence number**. Both live in `scraper/lead_validation.py`.
+
+### Level: `lead_confidence(lead, score=None, cutoffs=None)`
+Returns `(level, reason)`.
+
+1. **Contact quality sets the level.** It looks at the HR email, name and phone.
+   - **High:** valid personal email + named HR contact. If the lead was matched by company only, it is capped at **Medium**.
+   - **Medium:** personal email without a name, or a published HR mailbox (only when the HR-mailbox switch is on).
+   - **Low:** phone-only, e.g. a shared mailbox with a valid mobile.
+   - **None:** nothing usable.
+2. **The lead score can only lower the level, never raise it.**
+
+| Lead score | Effect |
+|---|---|
+| `>= high_cut` | level kept |
+| `low_cut` to `high_cut` | High is capped at Medium |
+| `< low_cut` | becomes Weak (shown as Low) |
+
+Phone-only (Low) and None leads are never changed by the score. A missing or non-numeric score is ignored. Cutoffs come from `DEFAULT_CUTOFFS` unless passed in.
+
+### Number: `confidence_score(lead, level=None, score=None)`
+Points are built only from facts we have:
+
+| Fact | Points |
+|---|---|
+| Valid personal email | 50 |
+| Published HR mailbox (instead of personal) | 35 |
+| Named contact (placeholders like "HR - Company" don't count) | 20 |
+| Valid mobile | 15 |
+| Matched by URL (not company only) | 10 |
+| Lead score (score / 20, max 5) | 0-5 |
+
+The total (0-100) is placed inside the level's band in proportion, so the number never disagrees with the badge and two leads of the same level still differ.
+
+| Level | Band |
+|---|---|
+| High | 75-100 |
+| Medium | 50-74 |
+| Weak | 25-49 |
+| Low | 10-40 |
+| None | 0 |
+
+### Tests
+Run `python test_scraper.py` from `scraper/`. It needs `leads_with_hr.xlsx` next to `main.py` (or set `HR_EXCEL_PATH`). That file is gitignored and must never be committed.
