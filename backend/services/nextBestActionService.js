@@ -41,7 +41,7 @@ const getNextBestAction = ({ latestReply, latestSent, now = new Date() }) => {
     const laterPattern =
       /\blater\b|\bnot right now\b|\bnot at the moment\b|\bnext week\b|\bnext month\b|\bcircle back\b|\bget back to you\b|\breach out (?:again )?later\b|\bat a later date\b/i;
 
-    if (laterPattern.test(body)) {
+    if (intent !== "MEETING_REQUEST" && laterPattern.test(body)) {
       const reminderAt = new Date(replyTime + SEVEN_DAYS_MS);
 
       return {

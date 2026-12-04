@@ -1,4 +1,4 @@
-﻿const test = require("node:test");
+const test = require("node:test");
 const assert = require("node:assert/strict");
 const { getNextBestAction } = require("../services/nextBestActionService");
 
@@ -124,4 +124,24 @@ test("question reply suggests answering the question", () => {
   });
 
   assert.equal(result.type, "ANSWER_QUESTION");
+});
+
+test("meeting request mentioning next week suggests booking a call", () => {
+  const result = getNextBestAction({
+    latestReply: {
+      createdAt: "2026-12-03T10:00:00.000Z",
+      metadata: {
+        body: "We are interested in your product and would like to schedule a demo next week. Please share your available timings.",
+        replyIntelligence: {
+          intent: "MEETING_REQUEST",
+          sentiment: "POSITIVE",
+        },
+      },
+    },
+    latestSent: null,
+    now: NOW,
+  });
+
+  assert.equal(result.type, "BOOK_CALL");
+  assert.equal(result.title, "Suggest booking a call");
 });
