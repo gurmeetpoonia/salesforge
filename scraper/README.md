@@ -141,7 +141,7 @@ The total (0-100) is placed inside the level's band in proportion, so the number
 | High | 75-100 |
 | Medium | 50-74 |
 | Weak | 25-49 |
-| Low | 10-40 |
+| Low | 10-24 |
 | None | 0 |
 
 ### Tests
