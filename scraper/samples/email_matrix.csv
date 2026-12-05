@@ -26,3 +26,7 @@ N/A,N/A,Missing
 consecutive dots in local part,a..b@example.com,Invalid
 leading dot in local part,.a@example.com,Invalid
 trailing dot in local part,a.@example.com,Invalid
+Not Disclosed placeholder,Not Disclosed,Missing
+whitespace only,   ,Missing
+no domain,user@,Invalid
+padded with spaces,  aarav.mehta@northstar.io  ,Valid

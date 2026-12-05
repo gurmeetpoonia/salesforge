@@ -28,3 +28,9 @@ N/A,N/A,Missing,
 Not Disclosed,Not Disclosed,Missing,
 excel number string with .0,9812345678.0,Valid,+919812345678
 excel number string with .00,9812345678.00,Valid,+919812345678
+hyphens after +91,+91-98111-22334,Valid,+919811122334
+valid mobile 99887,+91 99887 76655,Valid,+919988776655
+valid mobile 90044,+91 90044 55667,Valid,+919004455667
+international France (India-only validator),+33 6 12 34 56 78,Invalid,
+international China (India-only validator),+86 138 0013 8000,Invalid,
+international Spain (India-only validator),+34 612 345 678,Invalid,
