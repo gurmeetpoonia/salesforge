@@ -84,12 +84,61 @@ const parseHrEmail = (hrContact) => {
   };
 };
 
+// One discovery search per user per 3-hour slot (slots are fixed 3-hour blocks, UTC).
+const SLOT_MS = 3 * 60 * 60 * 1000;
+const slotInfo = (userId) => {
+  const now = Date.now();
+  const slot = Math.floor(now / SLOT_MS);
+  const nextAt = (slot + 1) * SLOT_MS;
+  return {
+    key: `find-discover-slot:${userId}:${slot}`,
+    nextAt,
+    ttl: Math.max(1, Math.ceil((nextAt - now) / 1000)),
+  };
+};
+const releaseSlot = (key) => {
+  if (key && redisClient.isOpen) redisClient.del(key).catch(() => {});
+};
+
+// 1a. GET /api/leads/find/slot  (does the user still have a search left in this 3-hour slot?)
+const getFindSlot = asyncHandler(async (req, res) => {
+  const { key, nextAt } = slotInfo(req.user.id);
+  let used = false;
+  if (redisClient.isOpen) {
+    try {
+      used = (await redisClient.exists(key)) === 1;
+    } catch (err) {
+      console.error("Could not read Find Leads slot:", err.message);
+    }
+  }
+  return response.success(res, { allowed: !used, nextAt: used ? nextAt : null });
+});
+
 // 1. POST /api/leads/find
 const findLeads = asyncHandler(async (req, res) => {
   const { searchQuery, searchType = "all" } = req.body;
 
   if (!searchQuery) {
     throw new AppError("searchQuery is required", 400);
+  }
+
+  // Discovery (the slow live search) is limited to one run per user per 3-hour slot.
+  let slotKey = null;
+  if (searchType === "discover" && redisClient.isOpen) {
+    const slot = slotInfo(req.user.id);
+    let claimed = true;
+    try {
+      claimed = !!(await redisClient.set(slot.key, "1", { NX: true, EX: slot.ttl }));
+    } catch (err) {
+      console.error("Could not claim Find Leads slot:", err.message); // Redis hiccup: do not block the user
+    }
+    if (!claimed) {
+      throw new AppError(
+        "You have already used your search for this 3-hour slot. Please try again in the next slot.",
+        429
+      );
+    }
+    slotKey = slot.key;
   }
 
   let fastapiRes;
@@ -106,6 +155,7 @@ const findLeads = asyncHandler(async (req, res) => {
     );
   } catch (error) {
     console.error("Scraper start failed:", error.message);
+    releaseSlot(slotKey); // a failed start must not use up the slot
 
     throw new AppError(
       "Could not reach the scraper service. It may be waking up, please try again in a minute.",
@@ -115,11 +165,18 @@ const findLeads = asyncHandler(async (req, res) => {
 
   const fastapiJobId = fastapiRes.data.job_id;
 
-  const job = await findLeadsQueue.add("poll-fastapi", {
-    fastapiJobId,
-    orgId: req.orgId,
-    searchType,
-  });
+  let job;
+  try {
+    job = await findLeadsQueue.add("poll-fastapi", {
+      fastapiJobId,
+      orgId: req.orgId,
+      searchType,
+      slotKey,
+    });
+  } catch (err) {
+    releaseSlot(slotKey);
+    throw err;
+  }
 
   return response.success(res, { jobId: job.id });
 });
@@ -143,7 +200,8 @@ const getFindLeadsStatus = asyncHandler(async (req, res) => {
   const { jobId } = req.params;
   const job = await findLeadsQueue.getJob(jobId);
 
-  if (!job) {
+  // Never show another organization's search results.
+  if (!job || String(job.data?.orgId ?? "") !== String(req.orgId ?? "")) {
     throw new AppError("Job not found", 404);
   }
 
@@ -391,6 +449,7 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
+  getFindSlot,
   dismissFindCandidates,
   getCandidates,
   findLeads,

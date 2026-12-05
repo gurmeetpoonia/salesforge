@@ -407,7 +407,7 @@ const Leads = () => {
       setDiscoverJobId(null);
       setDiscoverNote("");
       setDiscoverCount(0);
-      autoDiscover.current = false; // discovery runs only when the user clicks "Discover new"
+      if (queryOverride === undefined) autoDiscover.current = false; // a typed search cancels the pending auto-discovery
       findFailCount.current = 0;
       findStartedAt.current = Date.now();
 
@@ -439,6 +439,21 @@ const Leads = () => {
       toast.error(err.message || "Could not start discovery");
     }
   };
+
+  // Auto Find Leads: when the Leads page opens, run discovery once per 3-hour slot (the server enforces the limit).
+  const autoSlotChecked = useRef(false);
+  useEffect(() => {
+    if (autoSlotChecked.current) return;
+    autoSlotChecked.current = true;
+    leadService
+      .findSlot()
+      .then((slot) => {
+        if (!slot.allowed) return; // already searched in this slot: just show the saved leads
+        autoDiscover.current = true;
+        setShowFindLeads(true);
+      })
+      .catch(() => {});
+  }, []);
 
   // After the instant list is shown, start discovery once (only for the "show all" view)
   useEffect(() => {
