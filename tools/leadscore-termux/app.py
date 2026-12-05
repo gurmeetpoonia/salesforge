@@ -1501,6 +1501,9 @@ def process_leads_dataset(raw_records: List[Dict[str, str]], filename: str, min_
         # exact duplicate data should still be auditable.
         duplicate_email = (item.get("normalized_email") or EmailValidator.clean(item.get("email"))).lower()
         duplicate_phone = phone_dedupe_key(item.get("phone", ""))
+        if "dummy" in str(item.get("phone_status") or "").lower():
+            # A placeholder number such as 9876543210 is not a person's identity: it must not merge two different leads.
+            duplicate_phone = ""
         # Records with no contact at all are rejected, not "duplicates" of something else.
         has_any_contact = bool(duplicate_email or duplicate_phone)
         if duplicate_email and duplicate_email in seen_emails:
