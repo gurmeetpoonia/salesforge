@@ -18,6 +18,7 @@
  */
 
 const nodemailer = require("nodemailer");
+const { appendUnsubscribeFooter } = require("./suppressionService");
 const {
   personalizeCampaignEmail,
 } = require("./aiEmailService");
@@ -80,6 +81,8 @@ const send = async ({ to, subject, html, text }) => {
     `"SalesForge Notifications" <${sender}>`;
 
   const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+  const unsubMatch = String(html || "").match(/href="(https?:\/\/[^"]+\/unsubscribe\?token=[^"]+)"/i);
+  const listUnsubscribeUrl = (unsubMatch && unsubMatch[1]) || `${frontendUrl}/notifications-prefs`;
 
   try {
     const info = await transporter.sendMail({
@@ -92,7 +95,7 @@ const send = async ({ to, subject, html, text }) => {
       replyTo: process.env.EMAIL_REPLY_TO || sender,
       headers: {
         // List-Unsubscribe is required by Gmail/Yahoo for bulk senders
-        "List-Unsubscribe":      `<${frontendUrl}/notifications-prefs>`,
+        "List-Unsubscribe":      `<${listUnsubscribeUrl}>`,
         "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
         // Unique message ID prevents deduplication false-positives
         "X-Entity-Ref-ID": `${Date.now()}-${Math.random().toString(36).slice(2)}`,
@@ -242,10 +245,17 @@ const escapeHtml = (value) => String(value)
   .replace(/"/g, "&quot;")
   .replace(/'/g, "&#39;");
 
+const rawHtml = escapeHtml(generated.body).replace(/\r?\n/g, "<br>");
+const htmlWithFooter = appendUnsubscribeFooter(rawHtml, {
+  orgId: enrollment?.sequence?.orgId || campaign?.orgId || lead?.orgId || null,
+  email: recipientEmail,
+  leadId: lead?.id || enrollment?.leadId || null,
+});
+
 const sentOk = await send({
   to: recipientEmail,
   subject: generated.subject,
-  html: escapeHtml(generated.body).replace(/\r?\n/g, "<br>"),
+  html: htmlWithFooter,
   text: generated.body,
 });
 

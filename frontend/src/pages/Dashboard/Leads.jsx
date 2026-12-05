@@ -35,6 +35,7 @@ import {
   Globe,
   FileSpreadsheet,
   Check,
+  Ban,
 } from "lucide-react";
 import { toast } from "sonner";
 import { pageCache } from "@/utils/pageCache";
@@ -121,16 +122,16 @@ const Leads = () => {
   // Find Leads panel, its search text and its last list. Cleared on a full browser reload.
   const savedUi = pageCache.get("leads:ui") || {};
 
-  const [filters, setFilters] = useState(
-    savedUi.filters || {
-      search: "",
-      status: "",
-      source: "",
-      tagId: "",
-      sortBy: "createdAt",
-      order: "desc",
-    }
-  );
+  const [filters, setFilters] = useState({
+    search: "",
+    status: "",
+    source: "",
+    tagId: "",
+    suppressed: "",
+    sortBy: "createdAt",
+    order: "desc",
+    ...(savedUi.filters || {}),
+  });
 
   const [showCreate, setShowCreate] = useState(false);
   const [showFindLeads, setShowFindLeads] = useState(!!savedUi.showFindLeads);
@@ -301,6 +302,7 @@ const Leads = () => {
     filters.status,
     filters.source,
     filters.tagId,
+    filters.suppressed,
     filters.search,
   ]);
 
@@ -1325,7 +1327,7 @@ const Leads = () => {
       )}
 
       {/* Leads table */}
-      {!loading && items.length === 0 && total === 0 && !(filters.search || filters.status || filters.source || filters.tagId) ? (
+      {!loading && items.length === 0 && total === 0 && !(filters.search || filters.status || filters.source || filters.tagId || filters.suppressed) ? (
         <section>
           <div className={`flex flex-col items-center rounded-2xl border px-6 py-16 text-center ${card}`}>
             <span className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#00b5ad]/10 text-[#00b5ad] shadow-[0_10px_30px_rgba(20,184,166,0.20)]">
@@ -1358,8 +1360,8 @@ const Leads = () => {
                 }
               >
                 <Filter className="h-4 w-4" /> Filters
-                {[filters.status, filters.source, filters.tagId].filter(Boolean).length > 0 && (
-                  <span className="ml-1 rounded-full bg-[#00b5ad] px-1.5 text-[10px] font-semibold text-white">{[filters.status, filters.source, filters.tagId].filter(Boolean).length}</span>
+                {[filters.status, filters.source, filters.tagId, filters.suppressed].filter(Boolean).length > 0 && (
+                  <span className="ml-1 rounded-full bg-[#00b5ad] px-1.5 text-[10px] font-semibold text-white">{[filters.status, filters.source, filters.tagId, filters.suppressed].filter(Boolean).length}</span>
                 )}
               </Button>
 
@@ -1403,10 +1405,20 @@ const Leads = () => {
                     ))}
                   </select>
 
-                  {[filters.status, filters.source, filters.tagId].filter(Boolean).length > 0 && (
+                  <select
+                    value={filters.suppressed || ""}
+                    onChange={(e) => setFilters((p) => ({ ...p, suppressed: e.target.value }))}
+                    className={`rounded-xl border px-3 py-2 text-sm w-full ${inputBg}`}
+                  >
+                    <option value="">All Leads</option>
+                    <option value="true">Suppressed</option>
+                    <option value="false">Not Suppressed</option>
+                  </select>
+
+                  {[filters.status, filters.source, filters.tagId, filters.suppressed].filter(Boolean).length > 0 && (
                     <button
                       type="button"
-                      onClick={() => setFilters((p) => ({ ...p, status: "", source: "", tagId: "" }))}
+                      onClick={() => setFilters((p) => ({ ...p, status: "", source: "", tagId: "", suppressed: "" }))}
                       className="text-xs text-[#00b5ad] text-left hover:underline"
                     >
                       Clear filters
@@ -1537,17 +1549,37 @@ const Leads = () => {
                       </td>
 
                       <td className="py-3 px-4">
-                        <span
-                          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
-                            l.status === "lost"
-                              ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
-                              : l.status === "converted"
-                                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
-                                : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
-                          }`}
-                        >
-                          {l.status}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                              l.status === "lost"
+                                ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
+                                : l.status === "converted"
+                                  ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
+                                  : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            }`}
+                          >
+                            {l.status}
+                          </span>
+                          {(l.isSuppressed || l.doNotContact) && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+                                l.suppressionReason === "BOUNCED"
+                                  ? "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+                                  : l.suppressionReason === "UNSUBSCRIBED"
+                                    ? "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300"
+                                    : "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
+                              }`}
+                            >
+                              <Ban className="h-3 w-3" />
+                              {l.suppressionReason === "BOUNCED"
+                                ? "Bounced"
+                                : l.suppressionReason === "UNSUBSCRIBED"
+                                  ? "Unsubscribed"
+                                  : "Do Not Contact"}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3 px-4">

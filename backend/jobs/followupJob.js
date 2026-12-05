@@ -1,5 +1,6 @@
 // Background jobs. All time-based work runs in a single scheduler with safety guards
 // so a slow iteration never overlaps the next one.
+const { getSuppression } = require("../services/suppressionService");
 const cron = require("node-cron");
 const { prisma } = require("../config/postgres");
 const { AppError } = require("../middleware/errorHandler");
@@ -100,6 +101,7 @@ const tasks = {
               id: true,
               name: true,
               email: true,
+              doNotContact: true,
               status: true,
               source: true,
               assignedToId: true,
@@ -160,6 +162,43 @@ const tasks = {
             continue;
           }
 
+          // Check suppression list before every send (including queue retries)
+          const suppression = await getSuppression(enrollment.sequence.orgId, enrollment.email);
+          if (suppression) {
+            await prisma.sequenceEnrollment.update({
+              where: { id: enrollment.id },
+              data: {
+                status: suppression.reason === "BOUNCED" ? "BOUNCED" : "STOPPED",
+                nextRunAt: null,
+              },
+            });
+
+            logger.info("job.sequence.suppressed_skip", {
+              enrollmentId: enrollment.id,
+              orgId: enrollment.sequence.orgId,
+              email: enrollment.email,
+              reason: suppression.reason,
+            });
+
+            continue;
+          }
+
+          if (enrollment.lead?.doNotContact) {
+            await prisma.sequenceEnrollment.update({
+              where: { id: enrollment.id },
+              data: { status: "STOPPED", nextRunAt: null },
+            });
+
+            logger.info("job.sequence.suppressed_skip", {
+              enrollmentId: enrollment.id,
+              orgId: enrollment.sequence.orgId,
+              email: enrollment.email,
+              reason: "MANUAL_DNC",
+            });
+
+            continue;
+          }
+
           const stopEvent = await prisma.emailEvent.findFirst({
             where: {
               orgId: enrollment.sequence.orgId,
@@ -169,7 +208,11 @@ const tasks = {
             orderBy: { createdAt: "desc" },
           });
 
-          if (stopEvent) {
+          const isSoftBounce =
+            stopEvent?.type === "BOUNCED" &&
+            ["soft", "transient"].includes(String(stopEvent.metadata?.bounceType || "").toLowerCase());
+
+          if (stopEvent && !isSoftBounce) {
             const stopStatus = stopEvent.type === "BOUNCED" ? "BOUNCED" : "REPLIED";
 
             await prisma.sequenceEnrollment.update({

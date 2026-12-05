@@ -3,6 +3,7 @@ const { prisma } = require("../config/postgres");
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
 const { recordAudit } = require("../services/auditService");
+const { handleBounce } = require("../services/suppressionService");
 
 // 1x1 transparent GIF for email open tracking
 const TRANSPARENT_GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
@@ -75,6 +76,13 @@ const logEvent = asyncHandler(async (req, res) => {
       metadata: metadata || null,
     },
   });
+  if (event.type === "BOUNCED" && recipient && req.orgId) {
+    await handleBounce({
+      orgId: req.orgId,
+      email: recipient,
+      bounceType: metadata?.bounceType || metadata?.type || "hard",
+    }).catch(() => {});
+  }
   return response.created(res, event);
 });
 
