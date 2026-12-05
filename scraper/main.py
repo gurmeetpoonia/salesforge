@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from lead_validation import NOT_DISCLOSED, is_blank, score_lead, verification_label
+from lead_validation import NOT_DISCLOSED, is_blank, lead_dedupe_key, score_lead, verification_label
 from apollo_client import ApolloError, apollo_enabled, find_hr_contacts
 from osm_discovery import as_job_rows, osm_companies
 from company_discovery import collect_companies, discover, find_domain
@@ -73,6 +73,15 @@ def serper_search(req) -> list:
             pass
         leads.append(lead)
     return leads
+
+
+def _new_job() -> str:
+    """Create a queued job and forget jobs older than an hour (the dict used to grow forever)."""
+    job_id = str(uuid.uuid4())
+    jobs[job_id] = {"status": "queued", "results": [], "leads": [], "error": None, "note": "", "created": time.time()}
+    for old in [k for k, v in jobs.items() if time.time() - v.get("created", 0) > 3600]:
+        jobs.pop(old, None)
+    return job_id
 
 
 class ScrapeRequest(BaseModel):
@@ -187,9 +196,10 @@ def discover_search(req):
             problems.append(f"Apollo: {e}")
     merged, seen = [], set()
     for lead in with_contact + apollo_leads + from_websites:
-        key = str(lead.get("HR EMAIL") or "").lower() or str(lead.get("JOB URL") or lead.get("COMPANY"))
-        if key and key not in seen:
-            seen.add(key)
+        key = lead_dedupe_key(lead)
+        if not key or key not in seen:
+            if key:
+                seen.add(key)
             merged.append(lead)
     note = (f"Live discovery for '{query}' in {location}: {len(jobs_found)} jobs read, "
             f"{len(with_contact)} with an HR contact, {stats['discovered']} company websites gave a public contact"
@@ -256,11 +266,11 @@ def smart_search(req: ScrapeRequest):
             linkedin_error = f"{linkedin_error} Serper: {e}".strip()
     if results:
         # Also show HR records of a company/person with this name that LinkedIn did not list (instant, no network).
-        seen = {(str(r.get("HR EMAIL") or "").lower() or str(r.get("JOB URL") or "")) for r in results}
+        seen = {lead_dedupe_key(r) for r in results}
         extra = []
         for kind in ("company", "name"):
             for hr in search_hr_file(query, kind, 50):
-                key = str(hr.get("HR EMAIL") or "").lower() or str(hr.get("JOB URL") or "")
+                key = lead_dedupe_key(hr)
                 if key and key not in seen:
                     seen.add(key)
                     extra.append(hr)
@@ -322,8 +332,7 @@ def run_discovery(job_id: str, req: DiscoverRequest):
 def start_discovery(req: DiscoverRequest, background_tasks: BackgroundTasks):
     if not req.query.strip():
         raise HTTPException(status_code=400, detail="query is required")
-    job_id = str(uuid.uuid4())
-    jobs[job_id] = {"status": "queued", "results": [], "leads": [], "error": None, "note": ""}
+    job_id = _new_job()
     background_tasks.add_task(run_discovery, job_id, req)
     return {"job_id": job_id, "status": "queued"}  # read the result with GET /scrape/{job_id}
 
@@ -337,8 +346,7 @@ def health():
 def start_scrape(req: ScrapeRequest, background_tasks: BackgroundTasks):
     if req.search_type not in (None, "all", "name", "email", "company", "discover"):
         raise HTTPException(status_code=400, detail="Invalid search_type")
-    job_id = str(uuid.uuid4())
-    jobs[job_id] = {"status": "queued", "results": [], "leads": [], "error": None, "note": ""}
+    job_id = _new_job()
     background_tasks.add_task(run_job, job_id, req)
     return {"job_id": job_id, "status": "queued"}
 
