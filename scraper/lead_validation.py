@@ -194,6 +194,25 @@ def email_identity(value) -> str:
     return str(value).strip().lower() if validate_email(value) == "Valid" else ""
 
 
+def lead_dedupe_key(lead: Dict) -> str:
+    """Key for dropping duplicate leads: email, else a Valid mobile, else job URL, else company.
+
+    "Not Disclosed" is never a key (it used to make every lead without an email look like ONE lead),
+    and dummy phone numbers never match, so two different people are not merged by accident.
+    """
+    email = lead.get("HR EMAIL")
+    if not is_blank(email):
+        return "email:" + str(email).strip().lower()
+    phone = phone_identity(lead.get("HR PHONE"))
+    if phone:
+        return "phone:" + phone
+    url = lead.get("JOB URL")
+    if not is_blank(url):
+        return "url:" + str(url).strip().lower()
+    company = lead.get("COMPANY")
+    return "" if is_blank(company) else "company:" + str(company).strip().lower()
+
+
 def verification_label(email: str, email_status: str, matched_hr: bool) -> str:
     """Text the CRM controller understands (it skips 'generic email' and 'Not Disclosed')."""
     if email_status == "Valid" and email_kind(email) == "hr_mailbox":

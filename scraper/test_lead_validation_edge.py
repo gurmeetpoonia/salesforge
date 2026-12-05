@@ -92,6 +92,32 @@ def test_email_identity_matches_case_and_ignores_unusable():
         assert v.email_identity(bad) == "", bad
 
 
+def test_dedupe_key_does_not_merge_leads_without_email():
+    # Before: every lead whose HR EMAIL was "Not Disclosed" got the same key and only the first survived.
+    a = {"HR EMAIL": "Not Disclosed", "HR PHONE": "+91 98123 45678", "COMPANY": "Acme"}
+    b = {"HR EMAIL": "Not Disclosed", "HR PHONE": "+91 97654 32109", "COMPANY": "Beta"}
+    c = {"HR EMAIL": "", "HR PHONE": "Not Disclosed", "JOB URL": "https://x.io/j/1", "COMPANY": "Gamma"}
+    d = {"HR EMAIL": "Not Disclosed", "HR PHONE": "Not Disclosed", "JOB URL": "Not Disclosed", "COMPANY": "Delta"}
+    keys = [v.lead_dedupe_key(x) for x in (a, b, c, d)]
+    assert len(set(keys)) == 4 and all(keys), keys
+
+
+def test_dedupe_key_matches_real_duplicates():
+    a = {"HR EMAIL": "AARAV.MEHTA@northstar.io", "HR PHONE": "9812345678"}
+    b = {"HR EMAIL": " aarav.mehta@northstar.io ", "HR PHONE": "9000000000"}
+    assert v.lead_dedupe_key(a) == v.lead_dedupe_key(b)
+    p1 = {"HR EMAIL": "", "HR PHONE": "+91 98123 45678"}
+    p2 = {"HR EMAIL": "Not Disclosed", "HR PHONE": "098123 45678"}
+    assert v.lead_dedupe_key(p1) == v.lead_dedupe_key(p2)
+
+
+def test_dedupe_key_never_matches_on_dummy_phone():
+    kabir = {"HR EMAIL": "", "HR PHONE": "9876543210", "COMPANY": "Vertex Labs"}
+    aarav = {"HR EMAIL": "", "HR PHONE": "+91 98765 43210", "COMPANY": "Northstar Analytics"}
+    assert v.lead_dedupe_key(kabir) != v.lead_dedupe_key(aarav)
+    assert v.lead_dedupe_key({"HR EMAIL": "", "HR PHONE": "", "COMPANY": ""}) == ""
+
+
 TESTS = [t for n, t in sorted(globals().items()) if n.startswith("test_") and callable(t)]
 
 if __name__ == "__main__":
