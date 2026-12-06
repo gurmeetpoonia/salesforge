@@ -4,6 +4,7 @@ const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
 const { recordAudit } = require("../services/auditService");
 const { handleBounce } = require("../services/suppressionService");
+const { isSafeHttpUrl, signTrackingLink, verifyTrackingLink } = require("../utils/trackingLink");
 
 // 1x1 transparent GIF for email open tracking
 const TRANSPARENT_GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
@@ -39,29 +40,45 @@ const trackOpen = asyncHandler(async (req, res) => {
 
 const trackClick = asyncHandler(async (req, res) => {
   const { messageId } = req.params;
-  const { url, label } = req.query;
+  const url = typeof req.query.url === "string" ? req.query.url : "";
+  const label = typeof req.query.label === "string" ? req.query.label.slice(0, 200) : undefined;
+  const sig = typeof req.query.sig === "string" ? req.query.sig : "";
+
+  // Only redirect to links this system signed. An unsigned or tampered link is rejected, so the
+  // endpoint cannot be used as an open redirect (phishing). Set TRACKING_ALLOW_UNSIGNED=true only
+  // as a temporary bridge for emails that were sent before links were signed.
+  let redirectTo = null;
+  if (url) {
+    const allowUnsigned = String(process.env.TRACKING_ALLOW_UNSIGNED || "").toLowerCase() === "true";
+    const safe = isSafeHttpUrl(url);
+    if (!safe || !(verifyTrackingLink(messageId, url, sig) || allowUnsigned)) {
+      return res.status(400).json({ success: false, message: "Invalid or expired tracking link" });
+    }
+    redirectTo = url;
+  }
+
   const sentEvent = await prisma.emailEvent.findFirst({
-  where: {
-    messageId,
-    type: "SENT",
-  },
-  select: {
-    orgId: true,
-  },
-});
+    where: {
+      messageId,
+      type: "SENT",
+    },
+    select: {
+      orgId: true,
+    },
+  });
   await prisma.emailEvent.create({
     data: {
       orgId: sentEvent?.orgId ?? null,
       type: "CLICKED",
       recipient: req.query.to || "unknown",
       messageId,
-      link: url,
+      link: redirectTo || undefined,
       linkLabel: label,
       ip: req.ip,
       userAgent: req.headers["user-agent"],
     },
   }).catch(() => {});
-  if (url) return res.redirect(url);
+  if (redirectTo) return res.redirect(redirectTo);
   return response.success(res, { tracked: true });
 });
 
@@ -123,7 +140,10 @@ const generateTracking = (orgId, messageId, recipientEmail, links = []) => {
   const openUrl = `${apiUrl}/api/email-tracking/open/${messageId}?to=${encodeURIComponent(recipientEmail)}`;
   const trackedLinks = links.map((link) => ({
     label: link.label || link.url,
-    url: `${apiUrl}/api/email-tracking/click/${messageId}?url=${encodeURIComponent(link.url)}&to=${encodeURIComponent(recipientEmail)}&label=${encodeURIComponent(link.label || "")}`,
+    // Only http(s) links can be tracked (and are signed); anything else (mailto:, tel:) is left as is.
+    url: isSafeHttpUrl(link.url)
+      ? `${apiUrl}/api/email-tracking/click/${messageId}?url=${encodeURIComponent(link.url)}&sig=${signTrackingLink(messageId, link.url)}&to=${encodeURIComponent(recipientEmail)}&label=${encodeURIComponent(link.label || "")}`
+      : link.url,
   }));
   return { openUrl, trackedLinks };
 };
