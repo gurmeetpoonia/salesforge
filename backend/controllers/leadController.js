@@ -160,8 +160,30 @@ const createLead = asyncHandler(async (req, res) => {
 });
 
 const getLeads = asyncHandler(async (req, res) => {
-  const { page, limit, search, status, source, sortBy, order, tagId, assigneeId, scoreMin, scoreMax } = req.query;
+  const { page, limit, search, status, source, sortBy, order, tagId, assigneeId, scoreMin, scoreMax, suppressed } = req.query;
   const where = { orgId: req.orgId, ...buildLeadWhere({ search, status, source, tagId, assigneeId, scoreMin, scoreMax }) };
+
+  const orgSuppressions = await prisma.suppression.findMany({
+    where: { orgId: req.orgId },
+    select: { email: true, reason: true, createdAt: true },
+  });
+  const suppressionMap = new Map(orgSuppressions.map((item) => [item.email.toLowerCase(), item]));
+  const suppressedEmails = [...suppressionMap.keys()];
+
+  if (suppressed === "true" || suppressed === true) {
+    const orClauses = [{ doNotContact: true }];
+    if (suppressedEmails.length) {
+      orClauses.push({ email: { in: suppressedEmails, mode: "insensitive" } });
+    }
+    where.AND = [...(where.AND || []), { OR: orClauses }];
+  } else if (suppressed === "false" || suppressed === false) {
+    const andClauses = [{ doNotContact: false }];
+    if (suppressedEmails.length) {
+      andClauses.push({ NOT: { email: { in: suppressedEmails, mode: "insensitive" } } });
+    }
+    where.AND = [...(where.AND || []), ...andClauses];
+  }
+
   const skip = (page - 1) * limit;
   const [leads, total] = await Promise.all([
     prisma.lead.findMany({
@@ -173,7 +195,19 @@ const getLeads = asyncHandler(async (req, res) => {
     }),
     prisma.lead.count({ where }),
   ]);
-  return response.paginated(res, leads, total, page, limit);
+
+  const enrichedLeads = leads.map((lead) => {
+    const sup = suppressionMap.get(String(lead.email || "").toLowerCase()) || null;
+    const isSuppressed = Boolean(sup || lead.doNotContact);
+    return {
+      ...lead,
+      isSuppressed,
+      suppressionReason: sup?.reason || (lead.doNotContact ? "MANUAL_DNC" : null),
+      suppression: sup,
+    };
+  });
+
+  return response.paginated(res, enrichedLeads, total, page, limit);
 });
 
 const getLeadById = asyncHandler(async (req, res) => {
@@ -223,10 +257,25 @@ const getLeadById = asyncHandler(async (req, res) => {
     latestSent,
   });
 
+  const suppression = lead.email
+    ? await prisma.suppression.findUnique({
+        where: {
+          orgId_email: {
+            orgId: Number(req.orgId),
+            email: lead.email.toLowerCase(),
+          },
+        },
+        select: { id: true, email: true, reason: true, createdAt: true },
+      }).catch(() => null)
+    : null;
+
   const enrichment = lead.scoreDetails?.enrichment || lead.engagement?.enrichment || null;
 
   return response.success(res, {
     ...lead,
+    isSuppressed: Boolean(suppression || lead.doNotContact),
+    suppressionReason: suppression?.reason || (lead.doNotContact ? "MANUAL_DNC" : null),
+    suppression,
     enrichment,
     nextBestAction,
     replyIntelligence: replyEvents.map((event) => ({
