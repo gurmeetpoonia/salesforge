@@ -513,3 +513,20 @@ export const pushService = {
   subscribe: (token) => unwrap(api.post("/push/subscribe", { token })),
   notify: (data) => unwrap(api.post("/push/notify", data)),
 };
+
+export const suppressionService = {
+  validateToken: (token) =>
+    unwrap(api.get("/suppressions/public/unsubscribe", { params: { token } })),
+  confirmUnsubscribe: (token) =>
+    unwrap(api.post("/suppressions/public/unsubscribe", { token })),
+  list: (params) => unwrapList(api.get("/suppressions", { params })),
+  add: (data) => unwrap(api.post("/suppressions", data)),
+  remove: (id) => unwrap(api.delete(`/suppressions/${id}`)),
+  toggleLeadDnc: (leadId, doNotContact) =>
+    unwrap(
+      api.patch(
+        `/suppressions/lead/${leadId}/dnc`,
+        typeof doNotContact === "boolean" ? { doNotContact } : {}
+      )
+    ),
+};
