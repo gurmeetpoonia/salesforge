@@ -139,6 +139,7 @@ model Organization {
   winLossRecords          WinLossRecord[]
   workflows               Workflow[]
   sequenceEnrollments     SequenceEnrollment[]
+  suppressions            Suppression[]
 
   @@map("organizations")
   findLeadCandidates      FindLeadCandidate[]
@@ -270,6 +271,7 @@ model Lead {
   status          LeadStatus     @default(new)
   source          LeadSource     @default(other)
   followupSent    Boolean        @default(false)
+  doNotContact    Boolean        @default(false)
   contactedAt     DateTime?
   engagement      Json?
   score           Int            @default(0)
@@ -1502,4 +1504,24 @@ model FindLeadCandidate {
   @@unique([orgId, emailKey])
   @@index([orgId, addedToCrm, score])
   @@map("find_lead_candidates")
+}
+
+model Suppression {
+  id        Int               @id @default(autoincrement())
+  orgId     Int
+  email     String
+  reason    SuppressionReason
+  createdAt DateTime          @default(now())
+  createdBy Int?
+  org       Organization      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, email])
+  @@index([orgId])
+  @@map("suppressions")
+}
+
+enum SuppressionReason {
+  UNSUBSCRIBED
+  BOUNCED
+  MANUAL_DNC
 }

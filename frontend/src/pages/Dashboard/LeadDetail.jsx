@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { leadService, tagService } from "@/services";
+import { leadService, tagService, suppressionService } from "@/services";
 import { useUptoStyles, UptoPage, UptoHero, UptoSectionHeading, UptoButton, UptoInput, UptoSelect, UptoTextarea, UptoBadge, UptoSpinner, UptoError, UptoEmptyState, UptoCard, UptoCopyButton } from "@/components/UI/UptoHooks";
-import { ArrowLeft, Mail, Phone, Globe, Building2, MapPin, Briefcase, Tag, MessageSquare, ListTodo, Activity, Trash2, Plus, X, Pencil, Save, Download, Sparkles, ShieldCheck, CheckCircle2, AlertCircle, Server, UserCheck, Bot, Zap, RefreshCw } from "lucide-react";
+import { ArrowLeft, Mail, Phone, Globe, Building2, MapPin, Briefcase, Tag, MessageSquare, ListTodo, Activity, Trash2, Plus, X, Pencil, Save, Download, Sparkles, ShieldCheck, CheckCircle2, AlertCircle, Server, UserCheck, Bot, Zap, RefreshCw, Ban } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import TagManagerModal from "@/components/leads/TagManagerModal";
@@ -28,6 +28,22 @@ const LeadDetail = () => {
   const [draft, setDraft] = useState({});
   const [manualReply, setManualReply] = useState("");
   const [analyzingReply, setAnalyzingReply] = useState(false);
+  const [togglingDnc, setTogglingDnc] = useState(false);
+
+  const handleToggleDnc = async () => {
+    if (!lead || togglingDnc) return;
+    const nextValue = !(lead.doNotContact || lead.isSuppressed);
+    setTogglingDnc(true);
+    try {
+      await suppressionService.toggleLeadDnc(id, nextValue);
+      toast.success(nextValue ? "Lead marked Do Not Contact" : "Lead removed from suppression list");
+      await load();
+    } catch (e) {
+      toast.error(e.message || "Failed to update Do Not Contact status");
+    } finally {
+      setTogglingDnc(false);
+    }
+  };
 
   const handleEnrichLead = async () => {
     setEnriching(true);
@@ -231,10 +247,20 @@ const LeadDetail = () => {
                 <Row icon={Briefcase} label="Job title" value={lead.jobTitle || "—"} darkMode={darkMode} />
                 <Row icon={MapPin} label="Location" value={lead.companyLocation || lead.location || "—"} darkMode={darkMode} />
                 <Row icon={Globe} label="Domain" value={lead.domain || "—"} darkMode={darkMode} />
-                <div className="flex items-center gap-2 pt-2">
+                <div className="flex flex-wrap items-center gap-2 pt-2">
                   <UptoBadge tone={lead.status === "lost" ? "danger" : lead.status === "converted" ? "success" : "default"}>{lead.status}</UptoBadge>
                   <UptoBadge tone="info">{lead.source}</UptoBadge>
                   <UptoBadge tone="brand">Score {lead.score}</UptoBadge>
+                  {(lead.isSuppressed || lead.doNotContact) && (
+                    <UptoBadge tone={lead.suppressionReason === "BOUNCED" ? "warning" : "danger"}>
+                      <Ban className="mr-1 h-3 w-3 inline" />
+                      {lead.suppressionReason === "BOUNCED"
+                        ? "Bounced"
+                        : lead.suppressionReason === "UNSUBSCRIBED"
+                          ? "Unsubscribed"
+                          : "Do Not Contact"}
+                    </UptoBadge>
+                  )}
                 </div>
               </div>
             )}
@@ -271,6 +297,44 @@ const LeadDetail = () => {
               </button>
             )}
           </UptoCard>
+
+          <div className="mt-4">
+            <UptoSectionHeading label="Email Contactability" darkMode={darkMode} />
+            <UptoCard>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className={`text-sm font-medium ${s.heading}`}>Do Not Contact</p>
+                  <p className={`text-xs ${s.muted}`}>
+                    {lead.isSuppressed || lead.doNotContact
+                      ? `Blocked from campaigns (${lead.suppressionReason || "MANUAL_DNC"})`
+                      : "Eligible to receive campaign & workflow emails"}
+                  </p>
+                </div>
+                {isMember && (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(lead.isSuppressed || lead.doNotContact)}
+                    disabled={togglingDnc}
+                    onClick={handleToggleDnc}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-50 ${
+                      lead.isSuppressed || lead.doNotContact
+                        ? "bg-red-500"
+                        : darkMode
+                          ? "bg-slate-700"
+                          : "bg-slate-300"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        lead.isSuppressed || lead.doNotContact ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                )}
+              </div>
+            </UptoCard>
+          </div>
         </div>
       </div>
 
