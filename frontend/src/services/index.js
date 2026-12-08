@@ -39,6 +39,9 @@ export const leadService = {
   ingestSave: (jobId, rows) => unwrap(api.post(`/leads/ingest/${jobId}/save`, rows ? { rows } : {})),
   candidates: (search = "") => unwrap(api.get("/leads/find/candidates", { params: search ? { search } : {} })),
   dismissCandidates: (keys) => unwrap(api.post("/leads/find/candidates/dismiss", { keys })),
+  findSlot: () => unwrap(api.get("/leads/find/slot")),
+  getFindPreferences: () => unwrap(api.get("/leads/find/preferences")),
+  saveFindPreferences: (data) => unwrap(api.put("/leads/find/preferences", data)),
   getFindStatus: (jobId) => unwrap(api.get(`/leads/find/${jobId}`)),
   confirmFind: (jobId, selectedLeads) => unwrap(api.post(`/leads/find/${jobId}/confirm`, { selectedLeads })),
   exportUrl: (filters = {}) => {

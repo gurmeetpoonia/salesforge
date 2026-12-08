@@ -23,6 +23,9 @@ router.get("/", validate(leadQuerySchema, "query"), ctrl.getLeads);
 
 // Find Leads Routes
 router.post("/find", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.findLeads);
+router.get("/find/slot", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.getFindSlot);
+router.get("/find/preferences", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.getFindPreferences);
+router.put("/find/preferences", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.updateFindPreferences);
 router.get("/find/candidates", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.getCandidates);
 router.post("/find/candidates/dismiss", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.dismissFindCandidates);
 router.get("/find/:jobId", permit("OWNER", "ADMIN", "MEMBER"), findCtrl.getFindLeadsStatus);

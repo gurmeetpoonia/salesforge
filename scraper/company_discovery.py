@@ -21,7 +21,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable, Dict, List, Optional
 
-from lead_validation import (NOT_DISCLOSED, accept_hr_mailbox, email_kind, score_lead, validate_email,
+from lead_validation import (NOT_DISCLOSED, accept_hr_mailbox, email_kind, is_blank, score_lead, validate_email,
                              validate_phone, verification_label)
 from page_contacts import extract_contacts, internal_links
 from linkedin_hr_scraper import USER_AGENT, match_existing_hr, normalize_company
@@ -55,7 +55,9 @@ def collect_companies(leads: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         key = normalize_company(name)
         if not key or name.lower() in ("not disclosed", "not found"):
             continue
-        has_contact = str(lead.get("HR CONTACT") or NOT_DISCLOSED) != NOT_DISCLOSED
+        # is_blank, not "!= NOT_DISCLOSED": OpenStreetMap rows said "Not disclosed" (lower case), so every map company
+        # looked like it already had a contact and was silently skipped by the website discovery.
+        has_contact = not is_blank(lead.get("HR CONTACT"))
         entry = seen.setdefault(key, {"company": name, "positions": [], "locations": [], "job_urls": [], "has_contact": False})
         entry["has_contact"] = entry["has_contact"] or has_contact
         for field, key2 in (("JOB TITLE", "positions"), ("AREA / LOCATION", "locations"), ("JOB URL", "job_urls")):
@@ -185,9 +187,11 @@ def discover_company(entry: Dict[str, Any], fetch: Fetcher = quick_fetch, pause:
 
 
 def discover(leads: List[Dict[str, Any]], max_companies: int = None, fetch: Fetcher = quick_fetch,
-             pause: float = None, workers: int = None, time_budget: float = None):
+             pause: float = None, workers: int = None, time_budget: float = None,
+             on_lead: Optional[Callable[[Dict[str, Any]], None]] = None):
     """Returns (discovered leads, stats). `leads` are scraped job leads. Companies are crawled in parallel
-    (DISCOVERY_WORKERS, default 8) and the run stops at `time_budget` seconds, keeping what it has."""
+    (DISCOVERY_WORKERS, default 8) and the run stops at `time_budget` seconds, keeping what it has.
+    on_lead (streaming): called with each discovered lead as soon as its company site has been read."""
     max_companies = max_companies or int(os.environ.get("DISCOVERY_MAX_COMPANIES", "40"))
     pause = float(os.environ.get("DISCOVERY_PAUSE", "0.3")) if pause is None else pause
     workers = workers or int(os.environ.get("DISCOVERY_WORKERS", "8"))
@@ -202,10 +206,19 @@ def discover(leads: List[Dict[str, Any]], max_companies: int = None, fetch: Fetc
         return discover_company(entry, fetch, pause)
 
     with cf.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        for lead, reason in pool.map(work, companies):
+        if on_lead is None:
+            results = pool.map(work, companies)
+        else:  # streaming: the fastest company first, not the first one in the list
+            results = (f.result() for f in cf.as_completed([pool.submit(work, c) for c in companies]))
+        for lead, reason in results:
             if lead is None:
                 stats[reason] = stats.get(reason, 0) + 1
                 continue
             out.append(lead)
             stats["discovered"] += 1
+            if on_lead is not None:
+                try:
+                    on_lead(lead)
+                except Exception:  # a failing consumer must never stop the crawl
+                    pass
     return out, stats
