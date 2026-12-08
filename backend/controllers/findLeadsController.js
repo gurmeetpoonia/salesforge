@@ -187,15 +187,31 @@ const getFindLeadsStatus = asyncHandler(async (req, res) => {
     });
   }
 
+  // While a search runs, its leads are saved as they are found. `found` tells the screen how many there are
+  // so far (it reads the new ones from the database); a failed search keeps what it had already saved.
+  const readProgress = async () => {
+    try {
+      const raw = await redisClient.get(`find-leads-progress:${jobId}`);
+      return raw ? JSON.parse(raw) : {};
+    } catch (err) {
+      return {};
+    }
+  };
+
   if (state === "failed") {
+    const progress = await readProgress();
     return response.success(res, {
       status: "error",
       error: job.failedReason,
+      found: progress.found || 0,
     });
   }
 
+  const progress = await readProgress();
   return response.success(res, {
     status: "running",
+    found: progress.found || 0,
+    progress,
   });
 });
 

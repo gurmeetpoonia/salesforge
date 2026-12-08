@@ -99,6 +99,20 @@ Check a key with `python apollo_client.py --domain example.com`. In Docker add t
 `company_discovery.py` + `page_contacts.py` are the crawler. For each company without an HR contact it finds the website, reads the home page and follows the links to contact / careers / team / about pages (up to `DISCOVERY_MAX_PAGES`, default 8). It reads only what the company publishes on its own domain: mailto links, Cloudflare-protected addresses, `name [at] company [dot] com`, JSON-LD contact data, and the name / job title printed next to an email. Nothing is guessed.
 - Companies are crawled in parallel: `DISCOVERY_WORKERS` (8), `DISCOVERY_MAX_COMPANIES` (40), `DISCOVERY_TIME_BUDGET` seconds (60); partial results are kept when the budget ends.
 - A named person with a personal email ranks first, then other personal emails, then HR mailboxes, then shared mailboxes.
+
+### Streaming ("Discover new" shows leads as they are found)
+`Discover new` no longer waits for the whole run. `main.py: discover_streaming` runs LinkedIn, OpenStreetMap, the website crawler and
+(optionally) Serper side by side. A job with a contact becomes a lead at once; a job without one sends its company to the crawler.
+Each lead goes through the intelligent tool on its own and is appended to the job result. `GET /scrape/{job_id}?since=N` returns only
+the leads after the first N (plus `total`, `offset` and `progress`), the backend saves them as they arrive, and the Find Leads screen
+adds them to the table every 2-3 seconds. Without `?since=` the endpoint still returns the whole job, as before.
+Because leads are visible while it works, a run can be longer and wider than before (all values are env vars):
+- `DISCOVER_TOTAL_BUDGET` (180 s for the whole run), `DISCOVER_LINKEDIN_SHARE` (0.7, the part of it LinkedIn may use)
+- `DISCOVER_MAX_PAGES` (5 LinkedIn pages per keyword, about 10 jobs each; it was 2)
+- `DISCOVER_MAX_COMPANIES` (150 websites to crawl; it was 40), `DISCOVER_OSM_LIMIT` (60 map companies; it was 25)
+- `DISCOVERY_QUERIES`: with an empty search, several role keywords are searched (Software / Python / Web / Full Stack / Frontend /
+  Backend / Java Developer, Data Analyst) instead of one. A typed search is used as typed.
+- Backend: `FIND_LEADS_POLL_MS` (2000) and `FIND_LEADS_MAX_WAIT_MS` (360000).
 - `ACCEPT_HR_MAILBOX=1` (set in docker-compose) makes hr@ / careers@ / jobs@ / recruitment@ / talent@ count as valid emails, labelled "HR mailbox". info@, support@, sales@, admin@ and other shared mailboxes are never accepted. `0` (the code default) keeps the strict rule: only individual emails.
 ## Lead confidence and score
 

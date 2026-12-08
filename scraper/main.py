@@ -4,6 +4,7 @@ from pydantic import BaseModel
 from typing import Dict, Any, Optional
 import base64
 import binascii
+import concurrent.futures as cf
 import os
 import re
 import threading
@@ -13,7 +14,8 @@ import uuid
 from lead_validation import NOT_DISCLOSED, is_blank, lead_dedupe_key, score_lead, verification_label
 from apollo_client import ApolloError, apollo_enabled, find_hr_contacts
 from osm_discovery import as_job_rows, osm_companies
-from company_discovery import collect_companies, discover, find_domain
+from company_discovery import collect_companies, discover, discover_company, find_domain, quick_fetch
+from discovery_stream import LeadSink, discovery_queries, has_contact
 from ingest_upload import MAX_BYTES, UploadError, run_ingest
 from intelligent_filter import apply_filter, filter_enabled
 from linkedin_hr_scraper import HR_EXCEL_FILE, match_existing_hr, run_master_job_army
@@ -43,6 +45,14 @@ SEARCH_TIME_BUDGET = float(os.environ.get("SEARCH_TIME_BUDGET", "40"))  # second
 DISCOVERY_TIME_BUDGET = float(os.environ.get("DISCOVERY_TIME_BUDGET", "60"))  # seconds spent crawling company websites
 DEFAULT_DISCOVERY_QUERY = os.environ.get("DEFAULT_DISCOVERY_QUERY", "Software Developer")
 DEFAULT_DISCOVERY_LOCATION = os.environ.get("DEFAULT_DISCOVERY_LOCATION", "India")
+# "Discover new" streams leads while it works, so it can afford to look much longer and wider than the old
+# all-at-the-end run (which read ~20 jobs and 40 companies in ~100 s). All values can be changed with env vars.
+DISCOVER_TOTAL_BUDGET = float(os.environ.get("DISCOVER_TOTAL_BUDGET", "180"))  # seconds for the whole run
+DISCOVER_LINKEDIN_SHARE = float(os.environ.get("DISCOVER_LINKEDIN_SHARE", "0.7"))  # part of it for LinkedIn paging
+DISCOVER_MAX_PAGES = int(os.environ.get("DISCOVER_MAX_PAGES", "5"))  # LinkedIn gives ~10 jobs per page
+DISCOVER_MAX_COMPANIES = int(os.environ.get("DISCOVER_MAX_COMPANIES", "150"))  # company websites to crawl
+DISCOVER_OSM_LIMIT = int(os.environ.get("DISCOVER_OSM_LIMIT", "60"))  # OpenStreetMap companies per search
+DISCOVER_WORKERS = int(os.environ.get("DISCOVERY_WORKERS", "8"))
 scrape_lock = threading.Lock()  # the Serper engine drives Chromium: one run at a time (memory)
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(r"(?:\+?91[\s-]?)?[6-9]\d{9}")
@@ -78,7 +88,9 @@ def serper_search(req) -> list:
 def _new_job() -> str:
     """Create a queued job and forget jobs older than an hour (the dict used to grow forever)."""
     job_id = str(uuid.uuid4())
-    jobs[job_id] = {"status": "queued", "results": [], "leads": [], "error": None, "note": "", "created": time.time()}
+    shared: list = []  # "results" and "leads" are the same list, so a streaming job fills both
+    jobs[job_id] = {"status": "queued", "results": shared, "leads": shared, "error": None, "note": "",
+                    "created": time.time()}
     for old in [k for k, v in jobs.items() if time.time() - v.get("created", 0) > 3600]:
         jobs.pop(old, None)
     return job_id
@@ -209,6 +221,159 @@ def discover_search(req):
     return merged, note
 
 
+def discover_streaming(job: Dict[str, Any], req) -> str:
+    """Live discovery that publishes every lead the moment it is found.
+
+    Everything runs side by side: LinkedIn jobs (several keywords when none was typed) and the optional
+    Serper sites feed job rows in; a job row that already has a contact becomes a lead at once, one without
+    a contact sends its company to the website crawler (8 workers); OpenStreetMap adds more companies.
+    Each lead passes the intelligent tool and is appended to job["results"] (GET /scrape/{id}?since=N).
+    Returns the note. Leads found before a problem or the time limit are kept."""
+    typed = req.query.strip()
+    queries = discovery_queries(typed, DEFAULT_DISCOVERY_QUERY)
+    location = req.location or DEFAULT_DISCOVERY_LOCATION
+    started = time.monotonic()
+    deadline = started + DISCOVER_TOTAL_BUDGET
+    linkedin_deadline = started + DISCOVER_TOTAL_BUDGET * DISCOVER_LINKEDIN_SHARE
+    sink = LeadSink(job["results"], req.selection or "any")
+    problems: list = []
+    lock = threading.Lock()
+    jobs_found: list = []
+    companies_seen: set = set()
+    stats = {"jobs_read": 0, "with_contact": 0, "companies_queued": 0, "discovered": 0,
+             "domain_not_found": 0, "nothing_public": 0, "not_reached": 0}
+    pool = cf.ThreadPoolExecutor(max_workers=max(1, DISCOVER_WORKERS) + 2)  # +2: OpenStreetMap and Serper side tasks
+    crawls: list = []
+    progress = job.setdefault("progress", {})
+
+    def update_progress(phase: str) -> None:
+        progress.update({"phase": phase, "found": len(sink), "jobs_read": stats["jobs_read"],
+                         "companies_queued": stats["companies_queued"], "elapsed": round(time.monotonic() - started)})
+
+    def crawl(entry) -> None:
+        if time.monotonic() > deadline or sink.closed:
+            with lock:
+                stats["not_reached"] += 1
+            return
+        lead, reason = discover_company(entry, quick_fetch, 0.3)
+        with lock:
+            if lead is None:
+                stats[reason] = stats.get(reason, 0) + 1
+                return
+            stats["discovered"] += 1
+        sink.add(lead)
+
+    def on_job(lead) -> None:
+        """One job row (LinkedIn / Serper / OpenStreetMap): a lead right now, or a company to crawl."""
+        with lock:
+            jobs_found.append(lead)
+            stats["jobs_read"] += 1
+            if has_contact(lead):
+                stats["with_contact"] += 1
+                direct = True
+            else:
+                direct = False
+                entries = collect_companies([lead])
+                entry = entries[0] if entries else None
+                key = str(lead.get("COMPANY") or "").strip().lower()
+                if entry and key not in companies_seen and len(companies_seen) < DISCOVER_MAX_COMPANIES:
+                    companies_seen.add(key)
+                    stats["companies_queued"] += 1
+                    crawls.append(pool.submit(crawl, entry))
+        if direct:
+            sink.add(lead)
+
+    def run_osm() -> None:
+        try:
+            rows = as_job_rows(osm_companies(queries[0], location, limit=DISCOVER_OSM_LIMIT), queries[0], location)
+        except Exception as e:  # free map source: optional
+            problems.append(f"OpenStreetMap: {e}")
+            return
+        for row in rows:
+            on_job(row)
+
+    def run_serper() -> None:
+        try:
+            for lead in serper_search(req):  # Naukri, Indeed, Wellfound ... (Playwright: lands as one batch)
+                on_job(lead)
+        except Exception as e:
+            problems.append(f"Other job sites: {e}")
+
+    side = [pool.submit(run_osm)]
+    if os.environ.get("SERPER_API_KEY") and SCRAPER_ENGINE in ("serper", "both", "linkedin"):
+        side.append(pool.submit(run_serper))
+
+    streamed: set = set()
+
+    def on_linkedin_lead(lead) -> None:
+        streamed.add(id(lead))
+        on_job(lead)
+
+    update_progress("LinkedIn jobs")
+    for q in queries:
+        remaining = linkedin_deadline - time.monotonic()
+        if remaining < 8:
+            break
+        try:
+            returned = run_master_job_army(search_query=q, headful=bool(req.headful), limit=None, location=location,
+                                           max_pages=DISCOVER_MAX_PAGES, time_budget=min(60.0, remaining),
+                                           on_lead=on_linkedin_lead)
+            for lead in returned or []:  # anything the engine returned but did not stream
+                if id(lead) not in streamed:
+                    on_job(lead)
+        except Exception as e:  # LinkedIn blocked / offline: the other sources still run
+            problems.append(f"LinkedIn ({q}): {e}")
+            if len(problems) >= 2 and not jobs_found:
+                break
+        update_progress("LinkedIn jobs")
+
+    update_progress("Company websites")
+    wait_for = max(1.0, deadline - time.monotonic())
+    with lock:
+        waiting = side + list(crawls)
+    cf.wait(waiting, timeout=wait_for)
+    while True:  # crawls queued while we were waiting
+        with lock:
+            pending = [f for f in crawls if not f.done()]
+        if not pending or time.monotonic() > deadline:
+            break
+        cf.wait(pending, timeout=max(0.5, deadline - time.monotonic()))
+
+    apollo_count = 0
+    if apollo_enabled() and time.monotonic() < deadline:  # optional: only when an Apollo API key is configured
+        try:
+            budget = [int(os.environ.get("APOLLO_MAX_ENRICH", "10"))]  # credit guard
+            for entry in collect_companies(jobs_found)[:15]:
+                if budget[0] <= 0:
+                    break
+                domain = find_domain(entry["company"])
+                if not domain:
+                    continue
+                for lead in find_hr_contacts(entry["company"], domain, budget):
+                    lead.update({"JOB TITLE": (entry["positions"] or [""])[0], "AREA / LOCATION": (entry["locations"] or [""])[0],
+                                 "JOB URL": (entry["job_urls"] or [""])[0], "VERIFICATION": "Verified (Apollo)"})
+                    lead["SCORE"] = score_lead(lead)
+                    if sink.add(lead):
+                        apollo_count += 1
+        except ApolloError as e:
+            problems.append(f"Apollo: {e}")
+
+    sink.close()  # a thread that is still busy can no longer add leads
+    pool.shutdown(wait=False, cancel_futures=True)
+    job["stats"] = {**stats, **sink.stats}
+    update_progress("Done")
+    note = (f"Live discovery for {', '.join(queries[:3])}{'...' if len(queries) > 3 else ''} in {location}: "
+            f"{stats['jobs_read']} jobs read, {stats['with_contact']} with an HR contact, "
+            f"{stats['discovered']} company websites gave a public contact, {len(sink)} leads kept"
+            + (f" ({apollo_count} verified by Apollo)." if apollo_enabled() else "."))
+    if sink.stats["removed"] or sink.stats["duplicate"]:
+        note += (f" The intelligent tool removed {sink.stats['removed']} leads without a usable email/mobile"
+                 f" and {sink.stats['duplicate']} duplicates were skipped.")
+    if problems:
+        note += " Skipped: " + "; ".join(problems) + "."
+    return note
+
+
 def _finish(results: list, note: str, req: ScrapeRequest, limit: int = 0):
     """Pass the leads through the intelligent tool (valid email/mobile, not expired, not duplicate,
     scored, with a reason) and keep the best `limit`."""
@@ -289,6 +454,11 @@ def smart_search(req: ScrapeRequest):
 def run_job(job_id: str, req: ScrapeRequest):
     jobs[job_id]["status"] = "running"
     try:
+        if (req.search_type or "all") == "discover":
+            # Streaming: leads are appended to jobs[job_id]["results"] while the search is still running.
+            jobs[job_id]["note"] = discover_streaming(jobs[job_id], req)
+            jobs[job_id]["status"] = "done"
+            return
         results, note = smart_search(req)
         jobs[job_id]["results"] = results
         jobs[job_id]["leads"] = results  # same data under the key the original API used
@@ -352,11 +522,20 @@ def start_scrape(req: ScrapeRequest, background_tasks: BackgroundTasks):
 
 
 @app.get("/scrape/{job_id}")
-def get_scrape(job_id: str):
+def get_scrape(job_id: str, since: Optional[int] = None):
+    """The job. With ?since=N only the leads after the first N are returned (plus `total` and `offset`),
+    so a poller can pick up new leads while the job is still running."""
     job = jobs.get(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    return job
+    if since is None:
+        return job
+    snapshot = list(job["results"])  # copy: the search thread keeps appending
+    start = max(0, int(since))
+    out = {k: v for k, v in job.items() if k not in ("results", "leads")}
+    out["results"] = out["leads"] = snapshot[start:]
+    out["offset"], out["total"] = start, len(snapshot)
+    return out
 
 
 # ---------------------------------------------------------------- upload ingestion (Leads page)

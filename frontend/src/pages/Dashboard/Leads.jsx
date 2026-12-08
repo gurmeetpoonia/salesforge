@@ -87,6 +87,8 @@ const originOf = (lead) => {
 };
 
 const FIND_MAX_WAIT_MS = 120000; // never show "Searching..." for more than 2 minutes
+// "Discover new" streams its leads and may run ~3 minutes (scraper DISCOVER_TOTAL_BUDGET); the backend gives up after 6.
+const DISCOVER_MAX_WAIT_MS = 330000;
 
 const LEAD_SOURCES = [
   { value: "database_search", label: "Find Leads (auto-discovered)" },
@@ -191,11 +193,23 @@ const Leads = () => {
   const [discoverStatus, setDiscoverStatus] = useState("idle"); // idle | running | done | error
   const [discoverNote, setDiscoverNote] = useState("");
   const [discoverCount, setDiscoverCount] = useState(0);
+  const [discoverPhase, setDiscoverPhase] = useState(""); // what the running discovery is doing now
   const autoDiscover = useRef(false);
   const [findSelected, setFindSelected] = useState([]);
   const findFailCount = useRef(0);
   const findStartedAt = useRef(0);
   const discoverBefore = useRef(new Set());
+  // Streaming discovery reads these from inside a timer, where the state values would be stale.
+  const findResultsRef = useRef(savedFind?.leads || []);
+  const findSelectedRef = useRef([]);
+  const streamedCount = useRef(0); // how many leads of the running discovery are already on screen
+
+  useEffect(() => {
+    findResultsRef.current = findResults;
+  }, [findResults]);
+  useEffect(() => {
+    findSelectedRef.current = findSelected;
+  }, [findSelected]);
 
   const limit = 20;
 
@@ -433,6 +447,8 @@ const Leads = () => {
       setDiscoverStatus("running");
       setDiscoverNote("");
       setDiscoverCount(0);
+      setDiscoverPhase("");
+      streamedCount.current = 0;
       discoverBefore.current = new Set(findResults.map(leadKey));
       const res = await leadService.find(findQuery.trim() || "*", "discover");
       setDiscoverJobId(res.jobId);
@@ -451,38 +467,86 @@ const Leads = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showFindLeads, findStatus, discoverStatus]);
 
+  // Leads the running discovery has saved so far are shown at once: new rows go on top and the ticked rows move
+  // with them (selection works by row position), so nothing the user is doing is disturbed.
+  const mergeStreamedLeads = (list) => {
+    const current = findResultsRef.current;
+    const have = new Set(current.map((l) => l.__key || leadKey(l)));
+    const fresh = (list.leads || [])
+      .filter((l) => !have.has(l.__key || leadKey(l)))
+      .map((l) => ({ ...l, __new: true }));
+    setFindInCrm(list.alreadyInCrm || 0);
+    if (fresh.length === 0) return 0;
+    const next = [...fresh, ...current];
+    findResultsRef.current = next;
+    setFindResults(next);
+    setFindSelected((sel) => sel.map((i) => i + fresh.length));
+    pageCache.set("find:candidates:", { ...list, leads: next });
+    return fresh.length;
+  };
+
+  // When discovery ends, show the whole list best-first, unless the user has ticked rows (then keep rows where they are).
+  const finishStreamedLeads = (list) => {
+    if (findSelectedRef.current.length > 0) return mergeStreamedLeads(list);
+    const before = new Set(findResultsRef.current.map((l) => l.__key || leadKey(l)));
+    const next = (list.leads || []).map((l) => ({ ...l, __new: l.__new || !before.has(l.__key || leadKey(l)) }));
+    const added = next.filter((l) => !before.has(l.__key || leadKey(l))).length;
+    findResultsRef.current = next;
+    setFindResults(next);
+    setFindInCrm(list.alreadyInCrm || 0);
+    pageCache.set("find:candidates:", { ...list, leads: next });
+    return added;
+  };
+
   useEffect(() => {
     let timer;
     if (showFindLeads && discoverStatus === "running" && discoverJobId) {
       let fails = 0;
+      let busy = false; // do not start a new check while the previous one is still running
       const startedAt = Date.now();
       timer = setInterval(async () => {
-        if (Date.now() - startedAt > FIND_MAX_WAIT_MS * 1.5) {
+        if (busy) return;
+        if (Date.now() - startedAt > DISCOVER_MAX_WAIT_MS) {
           clearInterval(timer);
           setDiscoverStatus("error");
           setDiscoverNote("Discovery took too long; try Discover new again in a few minutes.");
           return;
         }
+        busy = true;
         try {
           const res = await leadService.getFindStatus(discoverJobId);
-          if (res.status === "done") {
+          fails = 0;
+          if (res.progress && res.progress.phase) setDiscoverPhase(res.progress.phase);
+          if (res.status === "running") {
+            // The backend saves every lead as it is found: when the count grows, read the new ones back.
+            if ((res.found || 0) > streamedCount.current) {
+              streamedCount.current = res.found;
+              const list = await leadService.candidates("");
+              const added = mergeStreamedLeads(list);
+              if (added) setDiscoverCount((c) => c + added);
+            }
+          } else if (res.status === "done") {
             clearInterval(timer);
-            // The backend saved what it found; read the list back from the database.
             try {
               const list = await leadService.candidates("");
-              pageCache.set("find:candidates:", list);
-              const before = discoverBefore.current;
-              const fresh = (list.leads || []).filter((l) => !before.has(leadKey(l)));
-              setFindResults((list.leads || []).map((l) => ({ ...l, __new: l.__new || !before.has(leadKey(l)) })));
-              setFindInCrm(list.alreadyInCrm || 0);
-              setDiscoverCount(fresh.length);
+              const added = finishStreamedLeads(list);
+              if (added) setDiscoverCount((c) => c + added);
             } catch (e) {
-              setDiscoverCount(0);
+              /* the leads found so far stay on screen */
             }
             setDiscoverNote(res.note || "");
             setDiscoverStatus("done");
           } else if (res.status === "error") {
             clearInterval(timer);
+            if (res.found > 0) {
+              // Leads saved before the failure are kept: show them.
+              try {
+                const added = mergeStreamedLeads(await leadService.candidates(""));
+                if (added) setDiscoverCount((c) => c + added);
+              } catch (e) {
+                /* ignore */
+              }
+            }
             setDiscoverNote(res.error || "Discovery failed");
             setDiscoverStatus("error");
           }
@@ -493,8 +557,10 @@ const Leads = () => {
             setDiscoverStatus("error");
             setDiscoverNote("Lost connection while discovering new leads.");
           }
+        } finally {
+          busy = false;
         }
-      }, 5000);
+      }, 2500);
     }
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -943,7 +1009,9 @@ const Leads = () => {
                 {discoverStatus === "running" && (
                   <>
                     <span className="h-3 w-3 animate-spin rounded-full border-2 border-teal-500 border-t-transparent" />
-                    Finding new leads in the background...
+                    {discoverCount > 0
+                      ? `Finding new leads... ${discoverCount} found so far${discoverPhase ? ` (${discoverPhase})` : ""}`
+                      : `Finding new leads... they appear here as soon as they are found${discoverPhase ? ` (${discoverPhase})` : ""}`}
                   </>
                 )}
                 {discoverStatus === "done" && (
@@ -976,7 +1044,9 @@ const Leads = () => {
                   <div className={`flex flex-col items-center gap-3 rounded-xl border border-dashed py-10 px-4 text-center ${darkMode ? "border-slate-700" : "border-slate-300"}`}>
                     <Target className="h-8 w-8 text-[#00b5ad]" />
                     <p className={`text-sm ${heading}`}>
-                      {findQuery.trim()
+                      {discoverStatus === "running"
+                        ? "Finding leads... each one appears here the moment it is found."
+                        : findQuery.trim()
                         ? `No saved leads match "${findQuery.trim()}".`
                         : findInCrm > 0
                           ? `No leads waiting. All ${findInCrm} saved leads are already in My Leads.`

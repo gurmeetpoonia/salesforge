@@ -18,7 +18,7 @@ by URL, then by company + title, then by company alone. Every HR email / phone i
 lead_validation.py before it can reach the CRM.
 """
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import html as _html
 import os
 import random
@@ -324,11 +324,16 @@ def run_master_job_army(search_query: Optional[str] = None, headful: bool = Fals
                         location: str = "", max_pages: int = 2, fetch: Fetcher = http_fetch,
                         hr_index: Optional[Dict[str, Any]] = None, use_browser_fallback: bool = True,
                         pause: float = 1.0, args: Optional[argparse.Namespace] = None,
-                        time_budget: Optional[float] = None, workers: int = 6) -> List[Dict[str, Any]]:
+                        time_budget: Optional[float] = None, workers: int = 6,
+                        on_lead: Optional[Callable[[Dict[str, Any]], None]] = None) -> List[Dict[str, Any]]:
     """Discover jobs, attach + validate HR contacts, score, drop expired/invalid, return best-first.
 
     time_budget (seconds): stop reading job detail pages after this long and return what we have
-    (cards still give company + title, so partial results are real leads). None = no limit (CLI)."""
+    (cards still give company + title, so partial results are real leads). None = no limit (CLI).
+
+    on_lead (streaming): called with each finished lead as soon as its job page has been read, instead of
+    waiting for all pages. Leads then use the default confidence cutoffs (the batch is not complete yet).
+    The full list is still returned at the end, exactly as before."""
     if args is not None:  # CLI namespace support
         search_query = search_query or args.query
         location = location or args.location
@@ -374,33 +379,70 @@ def run_master_job_army(search_query: Optional[str] = None, headful: bool = Fals
             time.sleep(random.uniform(0.3, pause))
         return detail
 
-    if time_budget and len(unique_jobs) > 1:
-        with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool:
-            details = list(pool.map(get_detail, unique_jobs))
-    else:
-        details = [get_detail(j) for j in unique_jobs]
-    skipped = sum(1 for d in details if not d)
-    if deadline and time.monotonic() > deadline:
-        print(f"[*] Time budget of {time_budget:.0f}s reached; {skipped} jobs were kept from their card data.")
-
     leads: List[Dict[str, Any]] = []
     stats = {"expired": 0, "invalid": 0}
-    for job, detail in zip(unique_jobs, details):
+
+    def make_lead(job: Dict[str, str], detail: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if detail.get("expired"):
             stats["expired"] += 1
-            continue
+            return None
         lead = match_existing_hr(build_lead(job, detail, search_query), hr_index)
         lead["SCORE"] = score_lead(lead)
         if is_blank(lead["COMPANY"]) or is_blank(lead["JOB TITLE"]):
             stats["invalid"] += 1
-            continue
-        leads.append(lead)
+            return None
+        return lead
+
+    skipped = 0
+    if on_lead is not None:
+        # Streaming: hand every lead over the moment its detail page is read (fastest first).
+        def stream_one(job: Dict[str, str], detail: Dict[str, Any]) -> None:
+            lead = make_lead(job, detail)
+            if lead is None:
+                return
+            lead["CONFIDENCE"], lead["CONFIDENCE_REASON"] = lead_confidence(lead, score=lead["SCORE"])
+            lead["CONFIDENCE_SCORE"] = confidence_score(lead, lead["CONFIDENCE"], score=lead["SCORE"])
+            leads.append(lead)
+            try:
+                on_lead(lead)
+            except Exception as e:  # a failing consumer must never stop the search
+                print(f"[-] on_lead callback failed: {e}")
+
+        if len(unique_jobs) > 1:
+            with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool:
+                futures = {pool.submit(get_detail, j): j for j in unique_jobs}
+                for fut in as_completed(futures):
+                    try:
+                        detail = fut.result()
+                    except Exception:
+                        detail = {}
+                    skipped += 0 if detail else 1
+                    stream_one(futures[fut], detail)
+        else:
+            for job in unique_jobs:
+                detail = get_detail(job)
+                skipped += 0 if detail else 1
+                stream_one(job, detail)
+    else:
+        if time_budget and len(unique_jobs) > 1:
+            with ThreadPoolExecutor(max_workers=max(1, int(workers))) as pool:
+                details = list(pool.map(get_detail, unique_jobs))
+        else:
+            details = [get_detail(j) for j in unique_jobs]
+        skipped = sum(1 for d in details if not d)
+        for job, detail in zip(unique_jobs, details):
+            lead = make_lead(job, detail)
+            if lead is not None:
+                leads.append(lead)
+    if deadline and time.monotonic() > deadline:
+        print(f"[*] Time budget of {time_budget:.0f}s reached; {skipped} jobs were kept from their card data.")
 
     # Score is known only now, so confidence is settled here (cutoffs adapt to this batch).
-    cutoffs = batch_cutoffs([l["SCORE"] for l in leads])
-    for l in leads:
-        l["CONFIDENCE"], l["CONFIDENCE_REASON"] = lead_confidence(l, score=l["SCORE"], cutoffs=cutoffs)
-        l["CONFIDENCE_SCORE"] = confidence_score(l, l["CONFIDENCE"], score=l["SCORE"])
+    if on_lead is None:
+        cutoffs = batch_cutoffs([l["SCORE"] for l in leads])
+        for l in leads:
+            l["CONFIDENCE"], l["CONFIDENCE_REASON"] = lead_confidence(l, score=l["SCORE"], cutoffs=cutoffs)
+            l["CONFIDENCE_SCORE"] = confidence_score(l, l["CONFIDENCE"], score=l["SCORE"])
 
     leads.sort(key=lambda x: x["SCORE"], reverse=True)
     if limit is not None:
