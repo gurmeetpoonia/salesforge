@@ -40,6 +40,7 @@ import {
 import { toast } from "sonner";
 import { pageCache } from "@/utils/pageCache";
 import UploadScraperPanel from "@/components/leads/UploadScraperPanel";
+import LeadPreferencesPanel from "@/components/leads/LeadPreferencesPanel";
 import { useAuth } from "@/context/AuthContext";
 
 // Glass checkbox for the Find Leads table: frosted when empty, glowing teal tick when selected.
@@ -106,6 +107,98 @@ const LEAD_SOURCES = [
   { value: "api", label: "API" },
   { value: "other", label: "Other" },
 ];
+
+const NO_PREFS_HINT = "Set the roles you want, then Discover will run automatically.";
+
+// Red "not allowed" cursor for the locked Discover button.
+const NO_CURSOR = (() => {
+  const svg =
+    "<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'>" +
+    "<circle cx='14' cy='14' r='11' fill='white' fill-opacity='0.92' stroke='#dc2626' stroke-width='3'/>" +
+    "<path d='M9.5 9.5l9 9M18.5 9.5l-9 9' stroke='#dc2626' stroke-width='3' stroke-linecap='round'/></svg>";
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 14 14, not-allowed`;
+})();
+
+const formatSlotTime = (iso, tz) =>
+  iso
+    ? new Date(iso)
+        .toLocaleTimeString("en-US", {
+          hour: "numeric",
+          minute: "2-digit",
+          hour12: true,
+          timeZone: tz || "Asia/Kolkata",
+        })
+        .replace(/\s+/g, " ")
+        .trim()
+    : "";
+
+const formatNextSearch = (nextSearch, tz) => {
+  if (!nextSearch || !nextSearch.role) return "";
+  const where = nextSearch.location ? ` in ${nextSearch.location}` : "";
+  const when = nextSearch.at ? ` at ${formatSlotTime(nextSearch.at, tz)}` : "";
+  return `Next search: ${nextSearch.role}${where}${when}`;
+};
+
+// Wraps the Discover button: shows a red cross cursor and clear hover card when
+// preferences are unset or the current 3-hour slot has already been used.
+const SlotLockedHint = ({
+  locked,
+  missingPrefs,
+  nextTime,
+  nextSearchLabel,
+  darkMode,
+  align = "right",
+  children,
+}) => {
+  const [hover, setHover] = useState(false);
+  const blocked = locked || missingPrefs;
+  const pos = align === "center" ? "left-1/2 -translate-x-1/2" : "right-0";
+  return (
+    <span
+      className="relative inline-flex"
+      onMouseEnter={() => setHover(true)}
+      onMouseLeave={() => setHover(false)}
+    >
+      {children}
+      {blocked && <span className="absolute inset-0 z-10" style={{ cursor: NO_CURSOR }} aria-hidden="true" />}
+      {blocked && hover && (
+        <span
+          role="tooltip"
+          className={`absolute ${pos} top-full z-50 mt-2 w-72 rounded-xl border p-4 text-left shadow-2xl ${
+            darkMode ? "border-slate-600 bg-slate-900 text-slate-100" : "border-slate-200 bg-white text-slate-800"
+          }`}
+        >
+          {missingPrefs ? (
+            <>
+              <span className="flex items-center gap-2 text-sm font-semibold text-amber-500">
+                Set your target roles first
+              </span>
+              <span className={`mt-1.5 block text-xs ${darkMode ? "text-slate-300" : "text-slate-600"}`}>
+                {NO_PREFS_HINT}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="flex items-center gap-2 text-sm font-semibold text-rose-500">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M12 6v6l4 2" />
+                </svg>
+                Already searched in this time slot
+              </span>
+              <span className="mt-2 block text-sm font-bold text-[#00b5ad]">
+                {nextSearchLabel || (nextTime ? `New time slot opens at ${nextTime}` : "Next slot opens soon")}
+              </span>
+              <span className={`mt-1 block text-xs ${darkMode ? "text-slate-400" : "text-slate-500"}`}>
+                New leads are searched for automatically every 3 hours.
+              </span>
+            </>
+          )}
+        </span>
+      )}
+    </span>
+  );
+};
 
 const Leads = () => {
   const { theme } = useTheme();
@@ -203,6 +296,52 @@ const Leads = () => {
   const findResultsRef = useRef(savedFind?.leads || []);
   const findSelectedRef = useRef([]);
   const streamedCount = useRef(0); // how many leads of the running discovery are already on screen
+
+  // Per-user Auto Find Leads preferences + 3-hour slot state (server enforced).
+  const [findPrefs, setFindPrefs] = useState(null); // null while loading, then { roles, location }
+  const [findSlot, setFindSlot] = useState(null); // { canRun, nextSlotAt, tz, hasPreferences, nextSearch }
+  const [discoverSearch, setDiscoverSearch] = useState(null); // { role, location } for running job
+  const autoTried = useRef(false);
+
+  const refreshSlot = async () => {
+    try {
+      const s = await leadService.findSlot();
+      setFindSlot(s);
+      return s;
+    } catch {
+      return null;
+    }
+  };
+
+  const loadFindPreferences = async () => {
+    try {
+      const p = await leadService.getFindPreferences();
+      const normalized = {
+        roles: Array.isArray(p?.roles) ? p.roles : [],
+        location: typeof p?.location === "string" ? p.location : "",
+      };
+      setFindPrefs(normalized);
+      return normalized;
+    } catch {
+      return null;
+    }
+  };
+
+  // Re-check slot automatically when the next 3-hour slot opens so Discover unlocks without refresh.
+  useEffect(() => {
+    if (!findSlot?.nextSlotAt) return undefined;
+    const wait = new Date(findSlot.nextSlotAt).getTime() - Date.now() + 1000;
+    const timer = setTimeout(() => {
+      refreshSlot();
+    }, Math.min(Math.max(wait, 5000), 2147483647));
+    return () => clearTimeout(timer);
+  }, [findSlot]);
+
+  const hasFindPrefs = findPrefs !== null ? findPrefs.roles.length > 0 : Boolean(findSlot?.hasPreferences);
+  const prefsMissing = (findPrefs !== null || findSlot !== null) && !hasFindPrefs;
+  const slotLocked = findSlot ? !findSlot.canRun : false;
+  const slotNextTime = findSlot ? formatSlotTime(findSlot.nextSlotAt, findSlot.tz) : "";
+  const nextSearchLabel = findSlot?.nextSearch ? formatNextSearch(findSlot.nextSearch, findSlot.tz) : "";
 
   useEffect(() => {
     findResultsRef.current = findResults;
@@ -348,15 +487,37 @@ const Leads = () => {
     }
   };
 
-  // Opening Find Leads: show the saved leads. Only the very first time (nothing saved yet) fill the list once.
+  // Opening Find Leads: show saved leads, load preferences + slot, and auto-run Discover
+  // only when the user has saved target roles and their current 3-hour slot is open.
   useEffect(() => {
-    if (!showFindLeads) return;
+    if (!showFindLeads || !isMember) {
+      autoTried.current = false;
+      return;
+    }
+    if (autoTried.current) return; // React StrictMode runs effects twice in dev
+    autoTried.current = true;
     (async () => {
-      const res = await loadCandidates(findQuery.trim());
-      if (res && !res.seeded && !findQuery.trim()) startFind(null, "*");
+      const [res, , slot] = await Promise.all([
+        loadCandidates(findQuery.trim()),
+        loadFindPreferences(),
+        refreshSlot(),
+      ]);
+      if (res && !res.seeded && !findQuery.trim()) {
+        startFind(null, "*");
+        return;
+      }
+      if (res && slot?.hasPreferences && slot?.canRun) {
+        startDiscover(res.leads || []);
+      }
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showFindLeads]);
+
+  // On opening the Leads page, open Find Leads so saved leads & preferences stay visible after reload.
+  useEffect(() => {
+    if (isMember) setShowFindLeads(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Polling for Find Leads
   useEffect(() => {
@@ -442,19 +603,41 @@ const Leads = () => {
   const leadKey = (l) => findEmail(l) || String(l["JOB URL"] || l["COMPANY"] || "");
 
   // Discover new leads from LinkedIn, other job sites and company websites (free, no Apollo)
-  const startDiscover = async () => {
+  const startDiscover = async (knownLeads, { bypassPrefsCheck = false } = {}) => {
+    if (!bypassPrefsCheck && !hasFindPrefs) {
+      toast.info(NO_PREFS_HINT);
+      return;
+    }
     try {
       setDiscoverStatus("running");
       setDiscoverNote("");
       setDiscoverCount(0);
       setDiscoverPhase("");
+      setDiscoverSearch(null);
       streamedCount.current = 0;
-      discoverBefore.current = new Set(findResults.map(leadKey));
+      discoverBefore.current = new Set((Array.isArray(knownLeads) ? knownLeads : findResults).map(leadKey));
       const res = await leadService.find(findQuery.trim() || "*", "discover");
       setDiscoverJobId(res.jobId);
+      if (res?.search) setDiscoverSearch(res.search);
+      refreshSlot();
     } catch (err) {
-      setDiscoverStatus("error");
-      toast.error(err.message || "Could not start discovery");
+      const msg = err?.message || "";
+      const slotUsed = /time slot/i.test(msg);
+      const needsPrefs = /set the roles you want/i.test(msg);
+      setDiscoverStatus(slotUsed || needsPrefs ? "idle" : "error");
+      refreshSlot();
+      if (needsPrefs) toast.info(NO_PREFS_HINT);
+      else if (!slotUsed) toast.error(msg || "Could not start discovery");
+    }
+  };
+
+  // Called when the user saves their target roles & location in LeadPreferencesPanel.
+  const handlePreferencesSaved = async (saved) => {
+    const hadRolesBefore = hasFindPrefs;
+    setFindPrefs(saved);
+    const slot = await refreshSlot();
+    if (!hadRolesBefore && saved.roles.length > 0 && slot?.canRun && discoverStatus !== "running") {
+      startDiscover(findResultsRef.current, { bypassPrefsCheck: true });
     }
   };
 
@@ -961,6 +1144,15 @@ const Leads = () => {
               </button>
             </div>
 
+            {isMember && (
+              <LeadPreferencesPanel
+                darkMode={darkMode}
+                initialPreferences={findPrefs}
+                nextSearchLabel={slotLocked ? nextSearchLabel : ""}
+                onSaved={handlePreferencesSaved}
+              />
+            )}
+
             {(
               findStatus === "idle" ||
               findStatus === "error" ||
@@ -990,14 +1182,23 @@ const Leads = () => {
                   {findStatus === "running" ? "Searching..." : findQuery.trim() ? "Search" : "Show all"}
                 </Button>
 
-                <Button
-                  type="button"
-                  onClick={startDiscover}
-                  disabled={findStatus === "running" || discoverStatus === "running"}
-                  className="bg-slate-700 text-white hover:bg-slate-600"
+                <SlotLockedHint
+                  locked={slotLocked && discoverStatus !== "running"}
+                  missingPrefs={prefsMissing && discoverStatus !== "running"}
+                  nextTime={slotNextTime}
+                  nextSearchLabel={nextSearchLabel}
+                  darkMode={darkMode}
+                  align="right"
                 >
-                  {discoverStatus === "running" ? "Discovering..." : "Discover new"}
-                </Button>
+                  <Button
+                    type="button"
+                    onClick={startDiscover}
+                    disabled={findStatus === "running" || discoverStatus === "running" || slotLocked || prefsMissing}
+                    className="bg-slate-700 text-white hover:bg-slate-600"
+                  >
+                    {discoverStatus === "running" ? "Discovering..." : "Discover new"}
+                  </Button>
+                </SlotLockedHint>
               </form>
             )}
 
@@ -1053,14 +1254,23 @@ const Leads = () => {
                           : "No saved leads yet."}
                     </p>
                     <p className={`text-xs ${subtext}`}>Discover new leads from the internet. They are saved here first, and you add the ones you want to My Leads.</p>
-                    <Button
-                      type="button"
-                      onClick={startDiscover}
-                      disabled={discoverStatus === "running"}
-                      className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf]"
+                    <SlotLockedHint
+                      locked={slotLocked && discoverStatus !== "running"}
+                      missingPrefs={prefsMissing && discoverStatus !== "running"}
+                      nextTime={slotNextTime}
+                      nextSearchLabel={nextSearchLabel}
+                      darkMode={darkMode}
+                      align="center"
                     >
-                      {discoverStatus === "running" ? "Discovering..." : "Discover new"}
-                    </Button>
+                      <Button
+                        type="button"
+                        onClick={startDiscover}
+                        disabled={discoverStatus === "running" || slotLocked || prefsMissing}
+                        className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf]"
+                      >
+                        {discoverStatus === "running" ? "Discovering..." : "Discover new"}
+                      </Button>
+                    </SlotLockedHint>
                   </div>
                 ) : (
                   <>
@@ -1266,6 +1476,39 @@ const Leads = () => {
 
                   </>
                 )}
+
+                <div className={`flex items-start gap-2 rounded-xl border px-4 py-3 text-xs ${glassTable} ${subtext}`}>
+                  {discoverStatus === "running" ? (
+                    <>
+                      <span className="mt-0.5 h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-teal-500 border-t-transparent" />
+                      <span>
+                        Finding new leads
+                        {discoverSearch?.role
+                          ? ` for ${discoverSearch.role}${discoverSearch.location ? ` in ${discoverSearch.location}` : ""}`
+                          : ""}
+                        {" "}and adding them to this list...
+                      </span>
+                    </>
+                  ) : prefsMissing ? (
+                    <span className="font-medium text-amber-600 dark:text-amber-400">
+                      {NO_PREFS_HINT}
+                    </span>
+                  ) : (
+                    <span>
+                      New leads are searched for automatically once every 3 hours (12am, 3am, 6am, 9am, 12pm, 3pm, 6pm, 9pm), rotating 1 saved role per slot.{" "}
+                      {findSlot
+                        ? findSlot.canRun
+                          ? findSlot.nextSearch
+                            ? `Ready to search: ${findSlot.nextSearch.role}${findSlot.nextSearch.location ? ` in ${findSlot.nextSearch.location}` : ""}.`
+                            : "A new search is ready."
+                          : nextSearchLabel
+                            ? `${nextSearchLabel}.`
+                            : `Next search: ${slotNextTime}.`
+                        : ""}{" "}
+                      Tick the leads you want and add them to My Leads.
+                    </span>
+                  )}
+                </div>
               </div>
             )}
             </div>
