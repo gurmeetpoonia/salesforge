@@ -56,7 +56,11 @@ const worker = new Worker(
 );
 
 worker.on("failed", (job, err) => {
-  console.error(`FindLeads Job ${job.id} failed with error:`, err);
+  console.error(`FindLeads Job ${job?.id} failed with error:`, err);
+  // A search that failed must not consume the user's 3-hour slot.
+  if (job?.data?.slotKey && redisClient && redisClient.isOpen !== false) {
+    redisClient.del(job.data.slotKey).catch(() => {});
+  }
 });
 
 module.exports = {
