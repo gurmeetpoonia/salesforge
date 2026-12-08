@@ -38,6 +38,7 @@ model User {
   twoFactorSecret           String?
   twoFactorBackupCodes      String?
   customFields              Json?                    @default("{}")
+  findLeadsPreferences      Json?
   avatar                    String?
   googleId                  String?                  @unique
   provider                  String?
