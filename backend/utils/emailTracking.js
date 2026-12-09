@@ -5,7 +5,7 @@
 // otherwise opens and clicks will never be recorded.
 const { isSafeHttpUrl, signTrackingLink } = require("./trackingLink");
 
-const getApiUrl = () => (process.env.API_URL || "http://localhost:3000").replace(/\/$/, "");
+const getApiUrl = () => require("./publicUrl").getApiUrlOrLocal().replace(/\/$/, "");
 
 const escAttr = (v) => String(v).replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
