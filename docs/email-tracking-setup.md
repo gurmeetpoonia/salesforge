@@ -5,11 +5,12 @@ reach the backend. `http://localhost` never works from Gmail. The backend picks 
 
 | Priority | Setting | Use for |
 |---|---|---|
-| 1 | `API_URL=https://your-domain.com` | Production, ngrok static domain, named Cloudflare tunnel. Fixed URL. |
+| 1 | `API_URL=https://your-domain.com` (public) | Production, ngrok static domain, named Cloudflare tunnel. Fixed URL. |
 | 2 | `COMPOSE_PROFILES=tunnel` | Local demo. A cloudflared quick tunnel starts with `docker compose up` and the backend finds its URL by itself. |
 | 3 | `NGROK_API_URL=http://ngrok:4040` | Only if you run an ngrok container yourself. |
 
-If nothing is set the backend falls back to `http://localhost:3000` and logs `tracking.public_url_missing`.
+A local `API_URL` (docker-compose defaults it to `http://localhost:8080`) is ignored while a tunnel is running.
+If nothing public is found the backend uses that local value (or `http://localhost:3000`) and logs `tracking.public_url_missing`.
 
 ## Local demo (automatic tunnel)
 
