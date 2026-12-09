@@ -5,9 +5,10 @@
  * open pixels and click links. localhost never works for a real inbox.
  *
  * Priority (first match wins):
- *   1. API_URL                 fixed domain (production, ngrok static domain, named Cloudflare tunnel)
+ *   1. API_URL (public)        fixed domain (production, ngrok static domain, named Cloudflare tunnel)
  *   2. TUNNEL_METRICS_URL      cloudflared quick tunnel started by docker compose (profile "tunnel")
  *   3. NGROK_API_URL           ngrok agent API, e.g. http://ngrok:4040
+ *   4. API_URL (local)         e.g. docker-compose default http://localhost:8080. Dev only, logs a warning.
  *
  * generateTracking() is synchronous, so the value is cached and refreshed in the background.
  * Callers just use getApiUrlSync() and never have to become async.
@@ -59,7 +60,10 @@ async function getJson(url, fetchImpl) {
 
 /** One discovery pass. Never throws. */
 async function resolveOnce(env = process.env, fetchImpl = globalThis.fetch) {
-  if (clean(env.API_URL)) return { url: clean(env.API_URL), source: "env" };
+  // docker-compose defaults API_URL to http://localhost:8080 when .env has none. A local value can never
+  // work for a real inbox, so it must not hide a tunnel that is running.
+  const fixed = clean(env.API_URL);
+  if (fixed && !isLocalUrl(fixed)) return { url: fixed, source: "env" };
 
   if (clean(env.TUNNEL_METRICS_URL) && fetchImpl) {
     try {
@@ -80,6 +84,7 @@ async function resolveOnce(env = process.env, fetchImpl = globalThis.fetch) {
     }
   }
 
+  if (fixed) return { url: fixed, source: "env-local" };
   return { url: null, source: null };
 }
 
@@ -87,7 +92,7 @@ async function refresh() {
   if (inflight) return inflight;
   inflight = resolveOnce()
     .then((found) => {
-      if (found.url) {
+      if (found.url && found.source !== "env-local") {
         cache = found;
         if (lastLogged !== found.url) {
           lastLogged = found.url;
@@ -113,36 +118,35 @@ function ensureRefreshing() {
 
 /** Sync getter used by generateTracking(). Returns null when no public URL is known. */
 function getApiUrlSync() {
-  if (clean(process.env.API_URL)) return clean(process.env.API_URL);
+  const fixed = clean(process.env.API_URL);
+  if (fixed && !isLocalUrl(fixed)) return fixed;
   ensureRefreshing();
-  return cache.url;
+  return cache.url || fixed || null;
 }
 
 /** Same as getApiUrlSync but falls back to local dev URL and warns once, so behaviour is unchanged for dev. */
 function getApiUrlOrLocal() {
-  const found = getApiUrlSync();
-  if (found) return found;
-  const local = "http://localhost:3000";
-  if (!warnedLocal) {
+  const url = getApiUrlSync() || "http://localhost:3000";
+  if (isLocalUrl(url) && !warnedLocal) {
     warnedLocal = true;
     console.warn(
       JSON.stringify({
         level: "warn",
         msg: "tracking.public_url_missing",
-        detail: "Using http://localhost:3000. Opens and clicks from real inboxes will NOT be recorded. Set API_URL or start the tunnel profile.",
+        detail: `Using ${url}. Opens and clicks from real inboxes will NOT be recorded. Set a public API_URL or start the tunnel profile (COMPOSE_PROFILES=tunnel).`,
       })
     );
   }
-  return local;
+  return url;
 }
 
 function describe() {
   const url = getApiUrlSync();
-  return {
-    url,
-    source: clean(process.env.API_URL) ? "env" : cache.source,
-    reachableFromInternet: !!url && !isLocalUrl(url),
-  };
+  const fixed = clean(process.env.API_URL);
+  let source = null;
+  if (url && fixed && url === fixed) source = isLocalUrl(fixed) ? "env-local" : "env";
+  else if (url && url === cache.url) source = cache.source;
+  return { url, source, reachableFromInternet: !!url && !isLocalUrl(url) };
 }
 
 function _resetForTests() {
@@ -153,5 +157,7 @@ function _resetForTests() {
   warnedLocal = false;
   lastLogged = null;
 }
+
+ensureRefreshing();
 
 module.exports = { getApiUrlSync, getApiUrlOrLocal, describe, refresh, resolveOnce, isLocalUrl, _resetForTests };

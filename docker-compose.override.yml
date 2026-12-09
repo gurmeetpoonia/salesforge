@@ -7,7 +7,7 @@
 # The backend finds the tunnel URL by itself (no API_URL needed).
 #
 # Production or a fixed URL: do NOT use the tunnel. Set API_URL=https://your-domain.com in .env.
-# API_URL always wins over the tunnel.
+# A public API_URL always wins over the tunnel. A local one (the compose default http://localhost:8080) does not.
 
 services:
   tunnel:

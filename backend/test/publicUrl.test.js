@@ -57,6 +57,37 @@ test("tunnel not ready or network error returns null instead of throwing", () =>
     assert.deepEqual(bad, { url: null, source: null });
   }));
 
+test("docker-compose default API_URL=http://localhost:8080 does not hide a running tunnel", () =>
+  withEnv({ API_URL: "http://localhost:8080", TUNNEL_METRICS_URL: "http://tunnel:2000" }, async () => {
+    const r = await pu.resolveOnce(process.env, jsonFetch({ hostname: "calm-fox-9.trycloudflare.com" }));
+    assert.deepEqual(r, { url: "https://calm-fox-9.trycloudflare.com", source: "cloudflared" });
+  }));
+
+test("local API_URL is still used when nothing better exists, with a one-time warning", () =>
+  withEnv({ API_URL: "http://localhost:8080" }, async () => {
+    const r = await pu.resolveOnce(process.env, jsonFetch({}));
+    assert.deepEqual(r, { url: "http://localhost:8080", source: "env-local" });
+    assert.equal(pu.getApiUrlSync(), "http://localhost:8080");
+    const warn = console.warn;
+    const lines = [];
+    console.warn = (x) => lines.push(x);
+    try {
+      assert.equal(pu.getApiUrlOrLocal(), "http://localhost:8080");
+      pu.getApiUrlOrLocal();
+    } finally {
+      console.warn = warn;
+    }
+    assert.equal(lines.length, 1);
+    assert.deepEqual(pu.describe(), { url: "http://localhost:8080", source: "env-local", reachableFromInternet: false });
+  }));
+
+test("a public API_URL always wins over a tunnel", () =>
+  withEnv({ API_URL: "https://crm.example.com", TUNNEL_METRICS_URL: "http://tunnel:2000" }, async () => {
+    const r = await pu.resolveOnce(process.env, jsonFetch({ hostname: "x.trycloudflare.com" }));
+    assert.equal(r.url, "https://crm.example.com");
+    assert.equal(pu.describe().source, "env");
+  }));
+
 test("nothing configured: getApiUrlSync is null and getApiUrlOrLocal falls back to localhost:3000", () =>
   withEnv({}, async () => {
     assert.equal(pu.getApiUrlSync(), null);
