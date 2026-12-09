@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { integrationMarketplaceService } from "@/services";
-import { useUptoStyles, UptoPage, UptoHero, UptoSectionHeading, UptoButton, UptoBadge, UptoSpinner, UptoError, UptoEmptyState, UptoCard } from "@/components/UI/UptoHooks";
+import { useUptoStyles, UptoPage, UptoHero, UptoSectionHeading, UptoButton, UptoInput, UptoBadge, UptoSpinner, UptoError, UptoEmptyState, UptoCard } from "@/components/UI/UptoHooks";
 import { Plug, Plus, RefreshCw, Trash2, MessageSquare, Mail, Calendar, Linkedin, Video, CreditCard, Briefcase, Workflow, Star, Settings, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";

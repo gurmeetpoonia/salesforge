@@ -1,4 +1,4 @@
-// Unit tests for Auto Find Leads preferences, validation, 3-hour slots, rotation, and RBAC.
+// Unit tests for Auto Find Leads preferences, validation, 30-minute slots, rotation, and RBAC.
 // Run: npm test (inside backend/)
 process.env.FIND_LEADS_TZ = "Asia/Kolkata";
 
@@ -89,20 +89,42 @@ const callHandler = (handler, req) =>
     });
   });
 
-// --- 1. 3-hour slot & rollover tests ---
-test("slots: boundaries and all eight IST slots", () => {
-  const before9 = getSlot(ist(2026, 12, 8, 8, 59));
-  assert.equal(before9.slotStartMs, ist(2026, 12, 8, 6, 0));
-  assert.equal(before9.nextSlotMs, ist(2026, 12, 8, 9, 0));
+// --- 1. 30-minute slot & rollover tests ---
+test("slots: 30-minute boundaries and all 48 IST slots", () => {
+  const before = getSlot(ist(2026, 12, 8, 8, 59));
+  assert.equal(before.slotStartMs, ist(2026, 12, 8, 8, 30));
+  assert.equal(before.nextSlotMs, ist(2026, 12, 8, 9, 0));
 
   const at9 = getSlot(ist(2026, 12, 8, 9, 0));
   assert.equal(at9.slotStartMs, ist(2026, 12, 8, 9, 0));
-  assert.equal(at9.nextSlotMs, ist(2026, 12, 8, 12, 0));
-  assert.equal(at9.slotIndex, before9.slotIndex + 1);
+  assert.equal(at9.nextSlotMs, ist(2026, 12, 8, 9, 30));
+  assert.equal(at9.slotIndex, before.slotIndex + 1);
 
-  for (const h of [0, 3, 6, 9, 12, 15, 18, 21]) {
-    const s = getSlot(ist(2026, 12, 8, h, 1));
-    assert.equal(s.slotStartMs, ist(2026, 12, 8, h, 0));
+  const seen = new Set();
+  for (let h = 0; h < 24; h++) {
+    for (const m of [0, 30]) {
+      const s = getSlot(ist(2026, 12, 8, h, m + 1));
+      assert.equal(s.slotStartMs, ist(2026, 12, 8, h, m));
+      seen.add(s.slotIndex);
+    }
+  }
+  assert.equal(seen.size, 48);
+});
+
+test("slots: FIND_LEADS_SLOT_MINUTES override and invalid values fall back to 30", () => {
+  const prev = process.env.FIND_LEADS_SLOT_MINUTES;
+  try {
+    process.env.FIND_LEADS_SLOT_MINUTES = "180";
+    const s = getSlot(ist(2026, 12, 8, 8, 59));
+    assert.equal(s.slotStartMs, ist(2026, 12, 8, 6, 0));
+    assert.equal(s.nextSlotMs, ist(2026, 12, 8, 9, 0));
+    for (const bad of ["abc", "7", "0", "-30", "2000"]) {
+      process.env.FIND_LEADS_SLOT_MINUTES = bad;
+      assert.equal(getSlot(ist(2026, 12, 8, 8, 59)).slotMinutes, 30);
+    }
+  } finally {
+    if (prev === undefined) delete process.env.FIND_LEADS_SLOT_MINUTES;
+    else process.env.FIND_LEADS_SLOT_MINUTES = prev;
   }
 });
 
@@ -201,11 +223,11 @@ test("rotation: empty setting returns null; single role stays constant across sl
 });
 
 test("rotation: multiple roles rotate 1 per slot and repeat across day/year rollover", () => {
-  const s0 = getSlot(ist(2026, 12, 31, 15, 0)); // 3pm
-  const s1 = getSlot(ist(2026, 12, 31, 18, 0)); // 6pm
-  const s2 = getSlot(ist(2026, 12, 31, 21, 0)); // 9pm
-  const s3 = getSlot(ist(2027, 1, 1, 0, 0));    // 12am next year
-  const s4 = getSlot(ist(2027, 1, 1, 3, 0));    // 3am next year
+  const s0 = getSlot(ist(2026, 12, 31, 23, 0));  // 11:00pm
+  const s1 = getSlot(ist(2026, 12, 31, 23, 30)); // 11:30pm
+  const s2 = getSlot(ist(2027, 1, 1, 0, 0));     // 12:00am next year
+  const s3 = getSlot(ist(2027, 1, 1, 0, 30));    // 12:30am next year
+  const s4 = getSlot(ist(2027, 1, 1, 1, 0));     // 1:00am next year
 
   const prefs = {
     roles: ["Python Developer", "Full-stack Developer", "Frontend Developer"],
@@ -221,7 +243,7 @@ test("rotation: multiple roles rotate 1 per slot and repeat across day/year roll
 });
 
 test("rotation: buildNextSearch shows current role when open and next slot role when locked", () => {
-  const nowMs = ist(2026, 12, 8, 12, 15); // inside 12pm slot, next slot 3:00 PM
+  const nowMs = ist(2026, 12, 8, 12, 15); // inside 12:00 PM slot, next slot 12:30 PM
   const slot = getSlot(nowMs);
   const prefs = {
     roles: ["Python Developer", "Full-stack Developer", "Frontend Developer"],
@@ -239,9 +261,9 @@ test("rotation: buildNextSearch shows current role when open and next slot role 
   assert.equal(lockedNext.at, new Date(slot.nextSlotMs).toISOString());
   assert.equal(
     formatNextSearchLabel(lockedNext, slot.tz),
-    "Next search: Full-stack Developer in Hyderabad at 3:00 PM"
+    "Next search: Full-stack Developer in Hyderabad at 12:30 PM"
   );
-  assert.equal(formatSlotTime(slot.nextSlotMs, slot.tz), "3:00 PM");
+  assert.equal(formatSlotTime(slot.nextSlotMs, slot.tz), "12:30 PM");
 });
 
 test("readSavedPreferences tolerates null/corrupt DB data", () => {
