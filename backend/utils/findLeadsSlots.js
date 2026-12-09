@@ -1,7 +1,13 @@
-// Find Leads "discover" slots: a user may start discovery once per 3-hour slot.
-// Slots start at 12am, 3am, 6am, 9am, 12pm, 3pm, 6pm and 9pm in FIND_LEADS_TZ (default Asia/Kolkata).
-const SLOT_START_HOURS = [0, 3, 6, 9, 12, 15, 18, 21];
+// Find Leads "discover" slots: a user may start discovery once per slot.
+// Slot length is FIND_LEADS_SLOT_MINUTES (default 30, must divide 1440 evenly, e.g. 15, 30, 60, 180).
+// Slots are aligned to midnight in FIND_LEADS_TZ (default Asia/Kolkata): 12:00am, 12:30am, 1:00am, ...
 const DAY_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_SLOT_MINUTES = 30;
+
+const getSlotMinutes = () => {
+  const n = Number(process.env.FIND_LEADS_SLOT_MINUTES);
+  return Number.isInteger(n) && n >= 1 && n <= 1440 && 1440 % n === 0 ? n : DEFAULT_SLOT_MINUTES;
+};
 
 const getDefaultTz = () => process.env.FIND_LEADS_TZ || "Asia/Kolkata";
 
@@ -33,17 +39,15 @@ const getSlot = (nowMs = Date.now(), tz = getDefaultTz()) => {
   const offsetMs =
     Date.UTC(q.year, q.month - 1, q.day, q.hour, q.minute, q.second) -
     Math.floor(nowMs / 1000) * 1000;
-  const slotOfDay = Math.floor(q.hour / 3);
-  const startHour = SLOT_START_HOURS[slotOfDay];
-  const nextHour = SLOT_START_HOURS[slotOfDay + 1];
-  const slotStartMs = Date.UTC(q.year, q.month - 1, q.day, startHour) - offsetMs;
-  const nextSlotMs =
-    nextHour === undefined
-      ? Date.UTC(q.year, q.month - 1, q.day + 1, 0) - offsetMs
-      : Date.UTC(q.year, q.month - 1, q.day, nextHour) - offsetMs;
+  const slotMinutes = getSlotMinutes();
+  const slotsPerDay = 1440 / slotMinutes;
+  const slotOfDay = Math.floor((q.hour * 60 + q.minute) / slotMinutes);
+  const dayStartMs = Date.UTC(q.year, q.month - 1, q.day) - offsetMs;
+  const slotStartMs = dayStartMs + slotOfDay * slotMinutes * 60000;
+  const nextSlotMs = slotStartMs + slotMinutes * 60000;
   const localDayNumber = Math.floor(Date.UTC(q.year, q.month - 1, q.day) / DAY_MS);
-  const slotIndex = localDayNumber * SLOT_START_HOURS.length + slotOfDay;
-  return { slotStartMs, nextSlotMs, slotOfDay, slotIndex, tz };
+  const slotIndex = localDayNumber * slotsPerDay + slotOfDay;
+  return { slotStartMs, nextSlotMs, slotOfDay, slotIndex, slotMinutes, tz };
 };
 
 const formatSlotTime = (msOrIso, tz = getDefaultTz()) =>
@@ -57,4 +61,4 @@ const formatSlotTime = (msOrIso, tz = getDefaultTz()) =>
     .replace(/\s+/g, " ")
     .trim();
 
-module.exports = { getSlot, formatSlotTime, SLOT_START_HOURS };
+module.exports = { getSlot, formatSlotTime, getSlotMinutes };

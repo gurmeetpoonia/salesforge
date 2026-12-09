@@ -37,6 +37,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      FIND_LEADS_SLOT_MINUTES: ${FIND_LEADS_SLOT_MINUTES:-30}
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL (Neon pooled URL) in .env}
       DIRECT_URL: ${DIRECT_URL:?Set DIRECT_URL (Neon direct URL) in .env}
       SHADOW_DATABASE_URL: ${SHADOW_DATABASE_URL:-postgresql://salesforge:salesforge@db:5432/salesforge_shadow?schema=public}

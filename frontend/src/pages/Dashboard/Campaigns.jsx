@@ -1136,7 +1136,7 @@ const confirmDelete = async () => {
       })
       .sort((a, b) => {
         if (sortBy === "name") {
-          return (a.name || "").localeCompare(b.name || "");
+          return String(a.name ?? "").localeCompare(String(b.name ?? ""));
         }
         if (sortBy === "schedule") {
           const sa = a.conditions?.schedule ? new Date(a.conditions.schedule).getTime() : Infinity;
