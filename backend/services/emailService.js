@@ -1,3 +1,4 @@
+const { trackLinks, addOpenPixel } = require("../utils/emailTracking");
 /**
  * emailService.js
  *
@@ -162,7 +163,7 @@ const verifyConnection = async () => {
  * @param {object} opts.enrollment
  * @returns {Promise<boolean>}
  */
-const sendCampaignEmail = async ({ lead, campaign, enrollment, onError }) => {
+const sendCampaignEmail = async ({ lead, campaign, enrollment, onError, messageId }) => {
 const recipientEmail = lead?.email || enrollment?.email;
 
 if (!recipientEmail) {
@@ -246,11 +247,19 @@ const escapeHtml = (value) => String(value)
   .replace(/'/g, "&#39;");
 
 const rawHtml = escapeHtml(generated.body).replace(/\r?\n/g, "<br>");
-const htmlWithFooter = appendUnsubscribeFooter(rawHtml, {
+// Links in the body become signed click-tracking links (needs messageId from the caller).
+const trackedBody = messageId
+  ? trackLinks(rawHtml, { messageId, to: recipientEmail })
+  : rawHtml;
+const footerHtml = appendUnsubscribeFooter(trackedBody, {
   orgId: enrollment?.sequence?.orgId || campaign?.orgId || lead?.orgId || null,
   email: recipientEmail,
   leadId: lead?.id || enrollment?.leadId || null,
 });
+// Open-tracking pixel goes last so it is the final element of the email.
+const htmlWithFooter = messageId
+  ? addOpenPixel(footerHtml, { messageId, to: recipientEmail })
+  : footerHtml;
 
 const sentOk = await send({
   to: recipientEmail,
