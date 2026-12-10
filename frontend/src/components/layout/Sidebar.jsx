@@ -6,7 +6,7 @@ import {
   Calendar, Zap, Workflow, Sparkles, Bell, Plug,
   TrendingUp, Search, Package, FileText as QuoteIcon, BookOpen, TrendingUp as AnalyticsIcon,
   UsersRound, Map, Target, DollarSign, Phone, FolderOpen, FileSignature,
-  MessageCircle, Ticket, Megaphone, Heart, Brain, Ban, X,
+  MessageCircle, Ticket, Megaphone, Heart, Brain, Ban, X, Inbox,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import "./sidebar.css";
@@ -14,6 +14,7 @@ import "./sidebar.css";
 const NAV = [
   { name: "Admin Portal", icon: Shield, path: "/admin-dashboard", adminOnly: true },
   { name: "Dashboard", icon: LayoutDashboard, path: "/dashboard" },
+  { name: "Inbox", icon: Inbox, path: "/inbox" },
   { name: "Insights", icon: BarChart3, path: "/insights" },
   { name: "Leads", icon: Briefcase, path: "/leads" },
   { name: "Deals", icon: TrendingUp, path: "/deals" },
