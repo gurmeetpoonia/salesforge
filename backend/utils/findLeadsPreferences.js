@@ -98,7 +98,7 @@ const readSavedPreferences = (raw) => {
   return { roles, location, anchorSlot };
 };
 
-// Pick exactly one role for the given monotonic 3-hour slotIndex, rotating in saved order.
+// Pick exactly one role for the given monotonic slotIndex, rotating in saved order.
 const pickRoleForSlot = (prefs, slotIndex) => {
   const roles = Array.isArray(prefs?.roles) ? prefs.roles : [];
   if (roles.length === 0) return null;

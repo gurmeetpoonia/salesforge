@@ -20,7 +20,7 @@ const {
   formatNextSearchLabel,
 } = require("../utils/findLeadsPreferences");
 
-// One Redis key per user and 3-hour slot; expires shortly after the slot ends.
+// One Redis key per user and slot; expires shortly after the slot ends.
 const slotKey = (userId, startMs) => `find-leads-slot:${userId}:${startMs}`;
 const isRedisReady = () => Boolean(redisClient && redisClient.isOpen !== false);
 const releaseSlot = async (key) => {
@@ -132,7 +132,7 @@ const updateFindPreferences = asyncHandler(async (req, res) => {
   return response.success(res, { roles: validated.roles, location: validated.location });
 });
 
-// 0c. GET /api/leads/find/slot  (can this user start Discover in the current 3-hour slot + nextSearch preview)
+// 0c. GET /api/leads/find/slot  (can this user start Discover in the current slot + nextSearch preview)
 const getFindSlot = asyncHandler(async (req, res) => {
   const nowMs = Date.now();
   const slot = getSlot(nowMs);
@@ -210,7 +210,7 @@ const findLeads = asyncHandler(async (req, res) => {
     }
     if (redisOk) claimedKey = key;
 
-    // Rotate 1 role per 3-hour slot; keeps free default LinkedIn scraper engine (no paid keys).
+    // Rotate 1 role per slot; keeps free default LinkedIn scraper engine (no paid keys).
     effectiveQuery = pickRoleForSlot(prefs, slot.slotIndex);
     effectiveLocation = prefs.location || "";
   } else if (!effectiveQuery) {

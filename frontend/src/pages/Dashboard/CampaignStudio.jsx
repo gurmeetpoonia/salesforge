@@ -78,6 +78,88 @@ const renderTemplateWithLead = (text, lead) => {
     .replace(/\{\{\s*company\s*\}\}/gi, companyName)
     .replace(/\{\{\s*email\s*\}\}/gi, email);
 };
+function scoreDraftMail(subject = "", body = "") {
+  const cleanSubject = String(subject ?? "").trim();
+  const cleanBody = String(body ?? "").trim();
+
+  if (!cleanSubject && !cleanBody) {
+    return { score: 0, label: "Empty", reasons: ["Subject and body are empty"] };
+  }
+
+  let score = 40;
+  const reasons = [];
+
+  // 1. Subject line check (ideal: 20-60 chars)
+  if (cleanSubject.length >= 15 && cleanSubject.length <= 65) {
+    score += 15;
+    reasons.push("Good subject length");
+  } else if (cleanSubject.length > 0) {
+    score += 7;
+    reasons.push(cleanSubject.length < 15 ? "Subject is a bit short" : "Subject is a bit long");
+  } else {
+    reasons.push("Missing subject line");
+  }
+
+  // 2. Body word count check (ideal cold email: 45-140 words)
+  const words = cleanBody.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
+  if (wordCount >= 40 && wordCount <= 150) {
+    score += 20;
+    reasons.push("Ideal email length");
+  } else if (wordCount >= 20 && wordCount < 40) {
+    score += 12;
+    reasons.push("Slightly short body");
+  } else if (wordCount > 150 && wordCount <= 220) {
+    score += 10;
+    reasons.push("Slightly lengthy body");
+  } else if (wordCount > 0) {
+    score += 4;
+    reasons.push(wordCount < 20 ? "Body too short" : "Body too long");
+  }
+
+  // 3. Personalization check ({{name}}, {{companyName}}, or personalized greeting)
+  const combined = `${cleanSubject} ${cleanBody}`;
+  const hasPlaceholder = /\{\{\s*(name|firstName|company|companyName|role|title)\s*\}\}/i.test(combined);
+  const hasGreeting = /\b(hi|hello|hey)\s+[a-zA-Z{]/i.test(cleanBody);
+  if (hasPlaceholder || hasGreeting) {
+    score += 12;
+    reasons.push("Personalized greeting/tokens");
+  } else {
+    reasons.push("Add personalization");
+  }
+
+  // 4. Clear Call-to-Action / Question check
+  const hasQuestionOrCta =
+    /\?/.test(cleanBody) ||
+    /\b(open to|quick chat|15[- ]min|schedule|connect|discuss|reply|let me know|thoughts)\b/i.test(cleanBody);
+  if (hasQuestionOrCta) {
+    score += 13;
+    reasons.push("Clear call-to-action");
+  } else {
+    reasons.push("Add a clear question or CTA");
+  }
+
+  // 5. Spam trigger penalties
+  const spamMatches = combined.match(
+    /\b(free|guarantee|guaranteed|urgent|act now|winner|100%|buy now|click here|risk[- ]free)\b/gi
+  );
+  if (spamMatches && spamMatches.length > 0) {
+    score -= Math.min(20, spamMatches.length * 7);
+    reasons.push("Contains spam-trigger words");
+  }
+
+  // Excessive exclamation marks or ALL CAPS penalty
+  const exclamations = (combined.match(/!/g) || []).length;
+  if (exclamations > 2) {
+    score -= 8;
+    reasons.push("Too many exclamation marks");
+  }
+
+  const finalScore = Math.max(0, Math.min(100, Math.round(score)));
+  const label = finalScore >= 80 ? "Strong" : finalScore >= 60 ? "Good" : "Needs work";
+
+  return { score: finalScore, label, reasons };
+}
 
 export default function CampaignStudio({ onClose, onSaved, initialData = null }) {
   const initAud = useMemo(
@@ -964,6 +1046,17 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                         const renderedBody = previewLiveValues
                           ? renderTemplateWithLead(v.body, previewLead)
                           : v.body;
+                        const draftScore = isEditing
+  ? scoreDraftMail(editSubject, editBody)
+  : scoreDraftMail(v.subject, v.body);
+
+const scoreBadgeClass =
+  draftScore.score >= 80
+    ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+    : draftScore.score >= 60
+    ? "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+    : "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300";
+
 
                         return (
                           <div
@@ -986,6 +1079,13 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                               </span>
 
                               <div className="flex items-center gap-1.5">
+                                <span
+  title={`${draftScore.label}: ${draftScore.reasons.join(" • ")}`}
+  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${scoreBadgeClass}`}
+>
+  Score: {draftScore.score}/100
+</span>
+
                                 {isEditing ? (
                                   <>
                                     <button

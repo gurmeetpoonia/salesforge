@@ -37,6 +37,7 @@ import {
   MousePointerClick,
   MessageSquareReply,
   RefreshCw,
+  X,
 } from "lucide-react";
 import CampaignStudio from "./CampaignStudio";
 import { toast } from "sonner";
@@ -1128,14 +1129,14 @@ const confirmDelete = async () => {
         if (statusFilter !== "all" && getCampaignStatusKey(c) !== statusFilter) {
           return false;
         }
-        if (q && !(c.name || "").toLowerCase().includes(q)) {
+        if (q && !String(c.name ?? "").toLowerCase().includes(q)) {
           return false;
         }
         return true;
       })
       .sort((a, b) => {
         if (sortBy === "name") {
-          return (a.name || "").localeCompare(b.name || "");
+          return String(a.name ?? "").localeCompare(String(b.name ?? ""));
         }
         if (sortBy === "schedule") {
           const sa = a.conditions?.schedule ? new Date(a.conditions.schedule).getTime() : Infinity;
@@ -1609,10 +1610,11 @@ const confirmDelete = async () => {
                                     }
                                     if (!q) return true;
                                     return (
-                                      (lead.name || "").toLowerCase().includes(q) ||
-                                      (lead.email || "").toLowerCase().includes(q) ||
-                                      (lead.companyName || "").toLowerCase().includes(q)
-                                    );
+                                    String(lead.name ?? "").toLowerCase().includes(q) ||
+                                    String(lead.email ?? "").toLowerCase().includes(q) ||
+                                    String(lead.companyName ?? "").toLowerCase().includes(q)
+                                  );
+
                                   });
 
                                   const pages = Math.max(
