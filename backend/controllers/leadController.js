@@ -511,19 +511,32 @@ const deleteLead = asyncHandler(async (req, res) => {
 });
 
 const bulkUpdate = asyncHandler(async (req, res) => {
-  const { ids, status, assignedToId, tagId } = req.body;
+  const { ids, status, assignedToId, tagId, removeTagId } = req.body;
   if (!Array.isArray(ids) || !ids.length) throw new AppError("ids must be a non-empty array.", 400);
+  const numericIds = ids.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+  const orgLeads = await prisma.lead.findMany({
+    where: { id: { in: numericIds }, orgId: req.orgId },
+    select: { id: true },
+  });
+  const scopedIds = orgLeads.map((l) => l.id);
   const data = {};
   if (status) data.status = status;
   if (assignedToId !== undefined) data.assignedToId = assignedToId ? Number(assignedToId) : null;
-  const result = await prisma.lead.updateMany({
-    where: { id: { in: ids.map(Number) }, orgId: req.orgId },
-    data,
-  });
-  if (tagId) {
+  const result = Object.keys(data).length
+    ? await prisma.lead.updateMany({
+        where: { id: { in: scopedIds }, orgId: req.orgId },
+        data,
+      })
+    : { count: scopedIds.length };
+  if (tagId && scopedIds.length) {
     await prisma.leadTag.createMany({
-      data: ids.map((id) => ({ leadId: Number(id), tagId: Number(tagId) })),
+      data: scopedIds.map((id) => ({ leadId: id, tagId: Number(tagId) })),
       skipDuplicates: true,
+    });
+  }
+  if (removeTagId && scopedIds.length) {
+    await prisma.leadTag.deleteMany({
+      where: { leadId: { in: scopedIds }, tagId: Number(removeTagId) },
     });
   }
 

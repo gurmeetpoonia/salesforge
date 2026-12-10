@@ -1,5 +1,5 @@
 ﻿import React, { useEffect, useMemo, useState } from "react";
-import { campaignService, tagService, savedSearchService } from "@/services";
+import { campaignService, tagService, savedSearchService, leadService } from "@/services";
 import { UptoButton } from "@/components/UI/UptoHooks";
 import {
   ArrowRight,
@@ -161,7 +161,7 @@ function scoreDraftMail(subject = "", body = "") {
   return { score: finalScore, label, reasons };
 }
 
-export default function CampaignStudio({ onClose, onSaved, initialData = null }) {
+export default function CampaignStudio({ onClose, onSaved, initialData = null, initialSelectedIds = null }) {
   const initAud = useMemo(
     () => parseAudience(initialData?.conditions?.audience || initialData?.audience),
     [initialData]
@@ -183,7 +183,20 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
   const [name, setName] = useState(() =>
     initialData?.name ? `${initialData.name} (Copy)` : ""
   );
-  const [type, setType] = useState(() => initAud.type || "all");
+  const [type, setType] = useState(() =>
+    Array.isArray(initialSelectedIds) && initialSelectedIds.length > 0
+      ? "selected"
+      : initAud.type || "all"
+  );
+  const [allLeads, setAllLeads] = useState([]);
+  const [leadPickerQuery, setLeadPickerQuery] = useState("");
+  const [selectedLeadIds, setSelectedLeadIds] = useState(() =>
+    Array.isArray(initialSelectedIds) && initialSelectedIds.length > 0
+      ? initialSelectedIds.map(Number).filter(Boolean)
+      : Array.isArray(initAud.leadIds)
+      ? initAud.leadIds.map(Number).filter(Boolean)
+      : []
+  );
   const [status, setStatus] = useState(() => initAud.status || "new");
   const [min, setMin] = useState(() =>
     initAud.min !== undefined ? Number(initAud.min) : 40
@@ -232,7 +245,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
 
     tagService
       .list()
-      .then((a) => {
+      .then(async (a) => {
         if (!active) return;
         const loadedTags = Array.isArray(a)
           ? a
@@ -241,6 +254,27 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
         setTagsError("");
         if (loadedTags.length > 0 && !tagId) {
           setTagId(String(loadedTags[0].id));
+        }
+        const selTag = loadedTags.find(
+          (t) =>
+            t.slug === "selected-leads" ||
+            String(t.name || "").toLowerCase() === "selected leads"
+        );
+        if (selTag) {
+          try {
+            const selRes = await leadService.list({
+              tagId: selTag.id,
+              page: 1,
+              limit: 100,
+            });
+            const selItems = selRes?.items || [];
+            if (!active || selItems.length === 0) return;
+            setAllLeads((prev) => {
+              const map = new Map(prev.map((l) => [l.id, l]));
+              selItems.forEach((l) => map.set(l.id, l));
+              return Array.from(map.values());
+            });
+          } catch (_) {}
         }
       })
       .catch((err) => {
@@ -257,6 +291,19 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
         setSegments(
           Array.isArray(b) ? b : b?.items || b?.savedSearches || b?.data || []
         );
+      })
+      .catch(() => {});
+
+    leadService
+      .list({ page: 1, limit: 100 })
+      .then((res) => {
+        if (!active) return;
+        const fetched = res?.items || [];
+        setAllLeads((prev) => {
+          const map = new Map(prev.map((l) => [l.id, l]));
+          fetched.forEach((l) => map.set(l.id, l));
+          return Array.from(map.values());
+        });
       })
       .catch(() => {});
 
@@ -311,9 +358,25 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     }
   };
 
+  const savedSelectedListIds = useMemo(
+    () =>
+      allLeads
+        .filter((l) =>
+          (l.tags || []).some(
+            (t) =>
+              t.tag?.slug === "selected-leads" ||
+              String(t.tag?.name || "").toLowerCase() === "selected leads"
+          )
+        )
+        .map((l) => l.id),
+    [allLeads]
+  );
+
   const audience = useMemo(
     () =>
-      type === "status"
+      type === "selected"
+        ? { type: "selected", leadIds: selectedLeadIds }
+        : type === "status"
         ? { type, status }
         : type === "score"
         ? { type, operator: "between", min: Number(min), max: Number(max) }
@@ -322,11 +385,13 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
         : type === "segment"
         ? { type, savedSearchId: Number(segmentId) }
         : { type: "all" },
-    [type, status, min, max, tagId, segmentId]
+    [type, status, min, max, tagId, segmentId, selectedLeadIds]
   );
 
   const audienceLabel =
-    type === "all"
+    type === "selected"
+      ? `Selected Leads (${selectedLeadIds.length} chosen)`
+      : type === "all"
       ? "All Leads"
       : type === "status"
       ? "Status: " + status.replace("_", " ")
@@ -351,6 +416,9 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
   );
 
   const scan = async () => {
+    if (type === "selected" && selectedLeadIds.length === 0) {
+      return toast.error("Select at least one lead first.");
+    }
     if (type === "tag" && !tagId) {
       return toast.error(
         tags.length === 0
@@ -487,6 +555,10 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     if (!name.trim()) {
       setStep(0);
       return toast.error("Enter a campaign name first");
+    }
+    if (type === "selected" && selectedLeadIds.length === 0) {
+      setStep(0);
+      return toast.error("Select at least one lead first");
     }
     if (type === "tag" && !tagId) {
       setStep(0);
@@ -678,12 +750,19 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                           className={`${inputClass} mt-1`}
                           value={type}
                           onChange={(e) => {
-                            setType(e.target.value);
+                            const nextType = e.target.value;
+                            setType(nextType);
+                            if (nextType === "selected" && selectedLeadIds.length === 0 && savedSelectedListIds.length > 0) {
+                              setSelectedLeadIds(savedSelectedListIds);
+                            }
                             setCount(null);
                             setSample([]);
                           }}
                         >
                           <option value="all">All Leads</option>
+                          <option value="selected">
+                            Selected Leads ({savedSelectedListIds.length} in Selected List)
+                          </option>
                           <option value="status">By Status</option>
                           <option value="tag">
                             By Tag ({tags.length} available)
@@ -694,6 +773,104 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                           <option value="score">By Lead Score</option>
                         </select>
                       </div>
+
+                      {type === "selected" && (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <label className={labelClass}>
+                              Pick leads ({selectedLeadIds.length} selected)
+                            </label>
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              {savedSelectedListIds.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedLeadIds(savedSelectedListIds);
+                                    setCount(null);
+                                    setSample([]);
+                                  }}
+                                  className="rounded-lg border border-teal-500/30 bg-teal-500/10 px-2 py-0.5 font-semibold text-teal-600 hover:bg-teal-500/20 dark:text-teal-300"
+                                >
+                                  Use Selected List ({savedSelectedListIds.length})
+                                </button>
+                              )}
+                              {selectedLeadIds.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedLeadIds([]);
+                                    setCount(null);
+                                    setSample([]);
+                                  }}
+                                  className="text-slate-500 hover:underline"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            value={leadPickerQuery}
+                            onChange={(e) => setLeadPickerQuery(e.target.value)}
+                            placeholder="Filter leads by name, email, company..."
+                            className={`${inputClass} py-1.5 text-xs`}
+                          />
+                          <div className="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-slate-200/70 bg-white/50 p-2 dark:border-white/10 dark:bg-white/[0.03]">
+                            {allLeads
+                              .filter((l) => {
+                                const q = leadPickerQuery.trim().toLowerCase();
+                                if (!q) return true;
+                                return [l.name, l.email, l.companyName].some((v) =>
+                                  String(v || "").toLowerCase().includes(q)
+                                );
+                              })
+                              .map((l) => {
+                                const checked = selectedLeadIds.includes(l.id);
+                                const inList = savedSelectedListIds.includes(l.id);
+                                return (
+                                  <label
+                                    key={l.id}
+                                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-white/70 dark:hover:bg-white/[0.06]"
+                                  >
+                                    <span className="flex min-w-0 items-center gap-2">
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => {
+                                          setSelectedLeadIds((prev) =>
+                                            prev.includes(l.id)
+                                              ? prev.filter((id) => id !== l.id)
+                                              : [...prev, l.id]
+                                          );
+                                          setCount(null);
+                                          setSample([]);
+                                        }}
+                                        className="h-3.5 w-3.5 rounded accent-teal-500"
+                                      />
+                                      <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                                        {l.name}
+                                      </span>
+                                      <span className="truncate text-[11px] text-slate-500">
+                                        {l.email}
+                                      </span>
+                                    </span>
+                                    {inList && (
+                                      <span className="shrink-0 rounded-full bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-teal-600 dark:text-teal-300">
+                                        Selected List
+                                      </span>
+                                    )}
+                                  </label>
+                                );
+                              })}
+                            {allLeads.length === 0 && (
+                              <p className="py-2 text-center text-xs text-slate-500">
+                                No CRM leads available yet.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       {type === "status" && (
                         <div>
