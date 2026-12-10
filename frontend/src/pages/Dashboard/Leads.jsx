@@ -140,7 +140,7 @@ const formatNextSearch = (nextSearch, tz) => {
 };
 
 // Wraps the Discover button: shows a red cross cursor and clear hover card when
-// preferences are unset or the current 3-hour slot has already been used.
+// preferences are unset or the current slot has already been used.
 const SlotLockedHint = ({
   locked,
   missingPrefs,
@@ -190,7 +190,7 @@ const SlotLockedHint = ({
                 {nextSearchLabel || (nextTime ? `New time slot opens at ${nextTime}` : "Next slot opens soon")}
               </span>
               <span className={`mt-1 block text-xs ${darkMode ? "text-slate-400" : "text-slate-500"}`}>
-                New leads are searched for automatically every 3 hours.
+                New leads are searched for automatically every 30 minutes.
               </span>
             </>
           )}
@@ -297,7 +297,7 @@ const Leads = () => {
   const findSelectedRef = useRef([]);
   const streamedCount = useRef(0); // how many leads of the running discovery are already on screen
 
-  // Per-user Auto Find Leads preferences + 3-hour slot state (server enforced).
+  // Per-user Auto Find Leads preferences + slot state (server enforced).
   const [findPrefs, setFindPrefs] = useState(null); // null while loading, then { roles, location }
   const [showPrefsModal, setShowPrefsModal] = useState(false);
   const [findSlot, setFindSlot] = useState(null); // { canRun, nextSlotAt, tz, hasPreferences, nextSearch }
@@ -328,7 +328,7 @@ const Leads = () => {
     }
   };
 
-  // Re-check slot automatically when the next 3-hour slot opens so Discover unlocks without refresh.
+  // Re-check slot automatically when the next slot opens so Discover unlocks without refresh.
   useEffect(() => {
     if (!findSlot?.nextSlotAt) return undefined;
     const wait = new Date(findSlot.nextSlotAt).getTime() - Date.now() + 1000;
@@ -489,7 +489,7 @@ const Leads = () => {
   };
 
   // Opening Find Leads: show saved leads, load preferences + slot, and auto-run Discover
-  // only when the user has saved target roles and their current 3-hour slot is open.
+  // only when the user has saved target roles and their current slot is open.
   useEffect(() => {
     if (!showFindLeads || !isMember) {
       autoTried.current = false;
@@ -1499,7 +1499,7 @@ const Leads = () => {
                     </span>
                   ) : (
                     <span>
-                      New leads are searched for automatically once every 3 hours (12am, 3am, 6am, 9am, 12pm, 3pm, 6pm, 9pm), rotating 1 saved role per slot.{" "}
+                      New leads are searched for automatically once every 30 minutes (on the hour and half hour), rotating 1 saved role per slot.{" "}
                       {findSlot
                         ? findSlot.canRun
                           ? findSlot.nextSearch

@@ -84,7 +84,6 @@ export const UptoButton = ({ children, variant = "primary", className = "", ...p
 
 export const UptoInput = ({ label, darkMode, ...props }) => {
   const s = useUptoStyles();
-  console.log("UptoInput props:", props);
   return (
     <label className="block">
       {label && (<span className={`mb-1 block text-sm font-medium ${s.darkMode ? "text-slate-300" : "text-slate-700"}`}>{label}</span>)}

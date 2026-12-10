@@ -60,7 +60,7 @@ const samePrefs = (a, b) => {
 
 /**
  * Centered modal for Auto Find Leads preferences ("What leads do you want?").
- * Manages per-user roles (up to 5, rotated 1 per 3-hour slot) and optional location.
+ * Manages per-user roles (up to 5, rotated 1 per slot) and optional location.
  */
 export default function LeadPreferencesPanel({
   open = false,
@@ -271,7 +271,7 @@ export default function LeadPreferencesPanel({
                 )}
               </div>
               <p className={`mt-0.5 text-xs ${mutedText}`}>
-                Auto-discover rotates 1 role every 3 hours using the free LinkedIn engine.
+                Auto-discover rotates 1 role every 30 minutes using the free LinkedIn engine.
               </p>
             </div>
           </div>

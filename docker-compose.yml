@@ -37,6 +37,7 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
+      FIND_LEADS_SLOT_MINUTES: ${FIND_LEADS_SLOT_MINUTES:-30}
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL (Neon pooled URL) in .env}
       DIRECT_URL: ${DIRECT_URL:?Set DIRECT_URL (Neon direct URL) in .env}
       SHADOW_DATABASE_URL: ${SHADOW_DATABASE_URL:-postgresql://salesforge:salesforge@db:5432/salesforge_shadow?schema=public}
@@ -46,6 +47,7 @@ services:
       ENRICH_DAILY_LIMIT: ${ENRICH_DAILY_LIMIT:-50}
       JWT_SECRET: ${JWT_SECRET:-change-this-secret-before-production}
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:8080}
+      API_URL: ${API_URL:-http://localhost:8080}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       GEMINI_FALLBACK_MODEL: ${GEMINI_FALLBACK_MODEL:-}
@@ -54,6 +56,12 @@ services:
       SMTP_SECURE: ${SMTP_SECURE:-false}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASS: ${SMTP_PASS:-}
+      IMAP_HOST: ${IMAP_HOST:-imap.gmail.com}
+      IMAP_PORT: ${IMAP_PORT:-993}
+      IMAP_USER: ${IMAP_USER:-}
+      IMAP_PASS: ${IMAP_PASS:-}
+      REPLY_POLL_SECONDS: ${REPLY_POLL_SECONDS:-60}
+      REPLY_DETECTION: ${REPLY_DETECTION:-on}
       EMAIL_FROM: ${EMAIL_FROM:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
     depends_on:
