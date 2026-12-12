@@ -223,8 +223,11 @@ export default function IntelHub({ defaultModule = "email_intelligence" }) {
       loadHistory();
       loadApiUsageMetrics();
     } catch (err) {
-      toast.error(err?.normalized?.message || "Search failed.");
-      if (err?.response?.status === 402) loadApiUsageMetrics();
+      // intelService unwraps errors into a plain Error(message), so read err.message
+      // (this carries the backend text, e.g. "Plan limit reached for searches...").
+      toast.error(err?.normalized?.message || err?.message || "Search failed.");
+      // Refresh the meter after any failure so the chip reflects the real limit state.
+      loadApiUsageMetrics();
     } finally {
       setLoading(false);
     }
