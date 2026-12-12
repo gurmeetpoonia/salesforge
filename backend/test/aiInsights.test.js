@@ -9,14 +9,27 @@ const makeFakeDb = (overrides = {}) => {
   const leadCounts = overrides.leadCounts || [20, 6, 3, 2, 8]; // total, 7d, prev7d, hotUncontacted, myLeads
   let leadCountCall = 0;
 
+  const calls = {
+    leadCount: [],
+    leadGroupBy: [],
+    dealFindMany: [],
+    emailSearchCount: [],
+    domainSearchCount: [],
+    analyticsEventCount: [],
+    notificationCount: [],
+  };
+
   return {
+    calls,
     lead: {
-      count: async () => {
+      count: async (args) => {
+        calls.leadCount.push(args);
         const idx = leadCountCall++;
         return leadCounts[idx] ?? 0;
       },
-      groupBy: async ({ by }) => {
-        if (by[0] === "status") {
+      groupBy: async (args) => {
+        calls.leadGroupBy.push(args);
+        if (args.by[0] === "status") {
           return overrides.byStatus || [
             { status: "new", _count: { status: 5 } },
             { status: "qualified", _count: { status: 9 } },
@@ -31,36 +44,58 @@ const makeFakeDb = (overrides = {}) => {
       },
     },
     deal: {
-      findMany: async () =>
-        overrides.deals || [
-          {
-            amount: 25000,
-            status: "ACTIVE",
-            stage: "PROPOSAL",
-            probability: 60,
-            expectedCloseAt: new Date("2026-12-20T00:00:00Z"),
-            closedAt: null,
-          },
-          {
-            amount: 10000,
-            status: "ACTIVE",
-            stage: "NEGOTIATION",
-            probability: 80,
-            expectedCloseAt: new Date("2026-12-01T00:00:00Z"), // overdue
-            closedAt: null,
-          },
-        ],
+      findMany: async (args) => {
+        calls.dealFindMany.push(args);
+        return (
+          overrides.deals || [
+            {
+              amount: 25000,
+              status: "ACTIVE",
+              stage: "PROPOSAL",
+              probability: 60,
+              expectedCloseAt: new Date("2026-12-20T00:00:00Z"),
+              closedAt: null,
+            },
+            {
+              amount: 10000,
+              status: "ACTIVE",
+              stage: "NEGOTIATION",
+              probability: 80,
+              expectedCloseAt: new Date("2026-12-01T00:00:00Z"), // overdue
+              closedAt: null,
+            },
+          ]
+        );
+      },
+    },
+    emailSearch: {
+      count: async (args) => {
+        calls.emailSearchCount.push(args);
+        return overrides.emailSearches ?? 5;
+      },
+    },
+    domainSearch: {
+      count: async (args) => {
+        calls.domainSearchCount.push(args);
+        return overrides.domainSearches ?? 6;
+      },
     },
     analyticsEvent: {
-      count: async () => overrides.searchTotal ?? 14,
+      count: async (args) => {
+        calls.analyticsEventCount.push(args);
+        return overrides.socialSearches ?? 3;
+      },
     },
     notification: {
-      count: async () => overrides.unread ?? 2,
+      count: async (args) => {
+        calls.notificationCount.push(args);
+        return overrides.unread ?? 2;
+      },
     },
   };
 };
 
-test("AI Insights Service - Rule-Based Engine", async (t) => {
+test("AI Insights Service - Rule-Based Engine & Query Scoping", async (t) => {
   await t.test("empty CRM returns onboarding insights without divide-by-zero errors", () => {
     const out = aiInsightsService.buildRuleBasedInsights({
       total: 0,
@@ -81,6 +116,38 @@ test("AI Insights Service - Rule-Based Engine", async (t) => {
     assert.strictEqual(out.insights.length, 2);
     assert.strictEqual(out.insights[0].id, "onboarding-leads");
     assert.strictEqual(out.insights[0].actionPath, "/leads");
+  });
+
+  await t.test("scopes every org-level DB query to orgId and counts only search activity", async () => {
+    const db = makeFakeDb({ emailSearches: 5, domainSearches: 6, socialSearches: 3 });
+    const metrics = await aiInsightsService.collectBusinessMetrics({
+      orgId: 101,
+      userId: 5,
+      now: new Date("2026-12-12T10:00:00Z"),
+      db,
+    });
+
+    // Verify all org-scoped queries filter by orgId = 101
+    assert.strictEqual(db.calls.leadCount.length, 5);
+    for (const call of db.calls.leadCount) {
+      assert.strictEqual(call.where.orgId, 101);
+    }
+    assert.strictEqual(db.calls.leadGroupBy.length, 2);
+    for (const call of db.calls.leadGroupBy) {
+      assert.strictEqual(call.where.orgId, 101);
+    }
+    assert.strictEqual(db.calls.dealFindMany.length, 1);
+    assert.strictEqual(db.calls.dealFindMany[0].where.orgId, 101);
+
+    // Verify search activity counts email + domain + SOCIAL_SEARCH (not generic analytics events)
+    assert.deepStrictEqual(db.calls.emailSearchCount, [{ where: { orgId: 101 } }]);
+    assert.deepStrictEqual(db.calls.domainSearchCount, [{ where: { orgId: 101 } }]);
+    assert.deepStrictEqual(db.calls.analyticsEventCount, [{ where: { orgId: 101, type: "SOCIAL_SEARCH" } }]);
+    assert.strictEqual(metrics.searchTotal, 14);
+    assert.deepStrictEqual(metrics.searches, { email: 5, domain: 6, social: 3, total: 14 });
+
+    // Notification is user-scoped (no orgId column on Notification model)
+    assert.deepStrictEqual(db.calls.notificationCount, [{ where: { userId: 5, is_read: false } }]);
   });
 
   await t.test("detects hot uncontacted leads, overdue deals, closing soon deals, growth, and strong qualification", async () => {
@@ -226,14 +293,8 @@ test("AI Insights Service - Gemini Generation & Fallback", async (t) => {
 test("AI Insights Service - Caching, Refresh & Org Isolation", async (t) => {
   t.beforeEach(() => aiInsightsService.clearInsightsCache());
 
-  await t.test("caches per orgId+userId, isolates tenants, and honors forceRefresh", async () => {
-    let dbQueriesOrg1 = 0;
+  await t.test("caches per orgId+userId, scopes DB queries per tenant, and honors forceRefresh", async () => {
     const dbOrg1 = makeFakeDb();
-    const origCount1 = dbOrg1.lead.count;
-    dbOrg1.lead.count = async (...args) => {
-      dbQueriesOrg1 += 1;
-      return origCount1(...args);
-    };
 
     const first = await aiInsightsService.getDashboardInsights({
       orgId: 1,
@@ -244,7 +305,9 @@ test("AI Insights Service - Caching, Refresh & Org Isolation", async (t) => {
     });
     assert.strictEqual(first.cached, false);
     assert.strictEqual(first.source, "rules");
-    const countAfterFirst = dbQueriesOrg1;
+    const countAfterFirst = dbOrg1.calls.leadCount.length;
+    assert.ok(dbOrg1.calls.leadCount.every((c) => c.where.orgId === 1));
+    assert.strictEqual(dbOrg1.calls.dealFindMany[0].where.orgId, 1);
 
     // Second call hits cache
     const second = await aiInsightsService.getDashboardInsights({
@@ -255,10 +318,19 @@ test("AI Insights Service - Caching, Refresh & Org Isolation", async (t) => {
       now: new Date("2026-12-12T10:01:00Z"),
     });
     assert.strictEqual(second.cached, true);
-    assert.strictEqual(dbQueriesOrg1, countAfterFirst);
+    assert.strictEqual(dbOrg1.calls.leadCount.length, countAfterFirst);
 
-    // Different orgId must NOT receive org 1's cached insights
-    const dbOrg2 = makeFakeDb({ leadCounts: [0, 0, 0, 0, 0], byStatus: [], bySource: [], deals: [], searchTotal: 0, unread: 0 });
+    // Different orgId must NOT receive org 1's cached insights and must query DB with orgId = 2
+    const dbOrg2 = makeFakeDb({
+      leadCounts: [0, 0, 0, 0, 0],
+      byStatus: [],
+      bySource: [],
+      deals: [],
+      emailSearches: 0,
+      domainSearches: 0,
+      socialSearches: 0,
+      unread: 0,
+    });
     const org2Res = await aiInsightsService.getDashboardInsights({
       orgId: 2,
       userId: 10,
@@ -268,6 +340,12 @@ test("AI Insights Service - Caching, Refresh & Org Isolation", async (t) => {
     });
     assert.strictEqual(org2Res.cached, false);
     assert.strictEqual(org2Res.metrics.total, 0);
+    assert.ok(dbOrg2.calls.leadCount.every((c) => c.where.orgId === 2));
+    assert.ok(dbOrg2.calls.leadGroupBy.every((c) => c.where.orgId === 2));
+    assert.strictEqual(dbOrg2.calls.dealFindMany[0].where.orgId, 2);
+    assert.strictEqual(dbOrg2.calls.emailSearchCount[0].where.orgId, 2);
+    assert.strictEqual(dbOrg2.calls.domainSearchCount[0].where.orgId, 2);
+    assert.strictEqual(dbOrg2.calls.analyticsEventCount[0].where.orgId, 2);
 
     // forceRefresh bypasses cache
     const refreshed = await aiInsightsService.getDashboardInsights({
@@ -279,7 +357,7 @@ test("AI Insights Service - Caching, Refresh & Org Isolation", async (t) => {
       now: new Date("2026-12-12T10:02:00Z"),
     });
     assert.strictEqual(refreshed.cached, false);
-    assert.ok(dbQueriesOrg1 > countAfterFirst);
+    assert.ok(dbOrg1.calls.leadCount.length > countAfterFirst);
   });
 });
 

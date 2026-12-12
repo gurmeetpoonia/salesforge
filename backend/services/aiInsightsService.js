@@ -87,7 +87,9 @@ const collectBusinessMetrics = async ({ orgId, userId, now = new Date(), db = pr
     highScoreUncontacted,
     myLeads,
     deals,
-    searchTotal,
+    emailSearches,
+    domainSearches,
+    socialSearches,
     unread,
   ] = await Promise.all([
     db.lead.count({ where: { orgId } }),
@@ -110,9 +112,14 @@ const collectBusinessMetrics = async ({ orgId, userId, now = new Date(), db = pr
         closedAt: true,
       },
     }),
-    db.analyticsEvent.count({ where: { orgId } }),
+    db.emailSearch.count({ where: { orgId } }),
+    db.domainSearch.count({ where: { orgId } }),
+    db.analyticsEvent.count({ where: { orgId, type: "SOCIAL_SEARCH" } }),
+    // Notification is user-scoped in schema.prisma (no orgId column), matching analyticsController.
     userId ? db.notification.count({ where: { userId, is_read: false } }) : Promise.resolve(0),
   ]);
+
+  const searchTotal = emailSearches + domainSearches + socialSearches;
 
   const statusMap = {};
   for (const row of leadsByStatus || []) {
@@ -203,6 +210,12 @@ const collectBusinessMetrics = async ({ orgId, userId, now = new Date(), db = pr
     highScoreUncontacted,
     topSource,
     searchTotal,
+    searches: {
+      email: emailSearches,
+      domain: domainSearches,
+      social: socialSearches,
+      total: searchTotal,
+    },
     unread,
     myLeads,
     deals: {
