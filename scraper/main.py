@@ -10,6 +10,13 @@ import re
 import threading
 import time
 import uuid
+from pathlib import Path
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+    load_dotenv(Path(__file__).resolve().parent / ".env")
+except Exception:
+    pass
 
 from lead_validation import NOT_DISCLOSED, is_blank, lead_dedupe_key, score_lead, verification_label
 from apollo_client import ApolloError, apollo_enabled, find_hr_contacts
@@ -56,6 +63,7 @@ DISCOVER_WORKERS = int(os.environ.get("DISCOVERY_WORKERS", "8"))
 scrape_lock = threading.Lock()  # the Serper engine drives Chromium: one run at a time (memory)
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PHONE_RE = re.compile(r"(?:\+?91[\s-]?)?[6-9]\d{9}")
+_HR_NAME_RE = re.compile(r"(?:Recruiter|HR):\s*([^|\n]{2,40})", re.IGNORECASE)
 
 
 def serper_search(req) -> list:
@@ -74,7 +82,9 @@ def serper_search(req) -> list:
         contact = str(lead.get("HR CONTACT") or "")
         email = _EMAIL_RE.search(contact)
         phone = _PHONE_RE.search(contact.replace(" ", ""))
-        lead.setdefault("HR NAME", NOT_DISCLOSED)
+        hr_name_match = _HR_NAME_RE.search(contact)
+        extracted_hr = hr_name_match.group(1).strip() if hr_name_match else ""
+        lead["HR NAME"] = extracted_hr if extracted_hr else (lead.get("HR NAME") or NOT_DISCLOSED)
         lead["HR EMAIL"] = email.group(0).lower() if email else NOT_DISCLOSED
         lead["HR PHONE"] = phone.group(0) if phone else NOT_DISCLOSED
         try:
@@ -508,6 +518,7 @@ def start_discovery(req: DiscoverRequest, background_tasks: BackgroundTasks):
 
 
 @app.get("/")
+@app.get("/health")
 def health():
     return {"status": "ok"}
 

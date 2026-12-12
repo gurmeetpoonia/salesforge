@@ -1,5 +1,6 @@
 ﻿// Marketing campaigns page.
 import React, { useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { campaignService, tagService, savedSearchService } from "@/services";
 import {
   useUptoStyles,
@@ -648,7 +649,10 @@ const Campaigns = () => {
   const [loading, setLoading] = useState(() => !pageCache.get("campaigns:list"));
   const [error, setError] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
   const [showStudio, setShowStudio] = useState(false);
+  const [studioSelectedIds, setStudioSelectedIds] = useState(null);
   const [duplicateCampaign, setDuplicateCampaign] = useState(null);
   const [editingId, setEditingId] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -751,6 +755,17 @@ const Campaigns = () => {
       if (!silent) setOptimizationLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (location.state?.openStudio) {
+      setDuplicateCampaign(null);
+      setStudioSelectedIds(
+        Array.isArray(location.state.selectedLeadIds) ? location.state.selectedLeadIds : null
+      );
+      setShowStudio(true);
+      navigate(location.pathname, { replace: true, state: {} });
+    }
+  }, [location.state, location.pathname, navigate]);
 
   useEffect(() => {
     load(!!pageCache.get("campaigns:list"));
@@ -1271,9 +1286,11 @@ const confirmDelete = async () => {
       {showStudio && (
         <CampaignStudio
           initialData={duplicateCampaign}
+          initialSelectedIds={studioSelectedIds}
           onClose={() => {
             setShowStudio(false);
             setDuplicateCampaign(null);
+            setStudioSelectedIds(null);
           }}
           onSaved={() => {
             load();
