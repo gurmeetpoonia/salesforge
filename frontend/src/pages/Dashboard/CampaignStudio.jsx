@@ -17,6 +17,7 @@ import {
   Copy,
 } from "lucide-react";
 import { toast } from "sonner";
+import { scoreDraftMail } from "../../utils/scoreDraftMail";
 
 const statuses = [
   "new",
@@ -78,93 +79,16 @@ const renderTemplateWithLead = (text, lead) => {
     .replace(/\{\{\s*company\s*\}\}/gi, companyName)
     .replace(/\{\{\s*email\s*\}\}/gi, email);
 };
-function scoreDraftMail(subject = "", body = "") {
-  const cleanSubject = String(subject ?? "").trim();
-  const cleanBody = String(body ?? "").trim();
 
-  if (!cleanSubject && !cleanBody) {
-    return { score: 0, label: "Empty", reasons: ["Subject and body are empty"] };
-  }
-
-  let score = 40;
-  const reasons = [];
-
-  // 1. Subject line check (ideal: 20-60 chars)
-  if (cleanSubject.length >= 15 && cleanSubject.length <= 65) {
-    score += 15;
-    reasons.push("Good subject length");
-  } else if (cleanSubject.length > 0) {
-    score += 7;
-    reasons.push(cleanSubject.length < 15 ? "Subject is a bit short" : "Subject is a bit long");
-  } else {
-    reasons.push("Missing subject line");
-  }
-
-  // 2. Body word count check (ideal cold email: 45-140 words)
-  const words = cleanBody.split(/\s+/).filter(Boolean);
-  const wordCount = words.length;
-  if (wordCount >= 40 && wordCount <= 150) {
-    score += 20;
-    reasons.push("Ideal email length");
-  } else if (wordCount >= 20 && wordCount < 40) {
-    score += 12;
-    reasons.push("Slightly short body");
-  } else if (wordCount > 150 && wordCount <= 220) {
-    score += 10;
-    reasons.push("Slightly lengthy body");
-  } else if (wordCount > 0) {
-    score += 4;
-    reasons.push(wordCount < 20 ? "Body too short" : "Body too long");
-  }
-
-  // 3. Personalization check ({{name}}, {{companyName}}, or personalized greeting)
-  const combined = `${cleanSubject} ${cleanBody}`;
-  const hasPlaceholder = /\{\{\s*(name|firstName|company|companyName|role|title)\s*\}\}/i.test(combined);
-  const hasGreeting = /\b(hi|hello|hey)\s+[a-zA-Z{]/i.test(cleanBody);
-  if (hasPlaceholder || hasGreeting) {
-    score += 12;
-    reasons.push("Personalized greeting/tokens");
-  } else {
-    reasons.push("Add personalization");
-  }
-
-  // 4. Clear Call-to-Action / Question check
-  const hasQuestionOrCta =
-    /\?/.test(cleanBody) ||
-    /\b(open to|quick chat|15[- ]min|schedule|connect|discuss|reply|let me know|thoughts)\b/i.test(cleanBody);
-  if (hasQuestionOrCta) {
-    score += 13;
-    reasons.push("Clear call-to-action");
-  } else {
-    reasons.push("Add a clear question or CTA");
-  }
-
-  // 5. Spam trigger penalties
-  const spamMatches = combined.match(
-    /\b(free|guarantee|guaranteed|urgent|act now|winner|100%|buy now|click here|risk[- ]free)\b/gi
-  );
-  if (spamMatches && spamMatches.length > 0) {
-    score -= Math.min(20, spamMatches.length * 7);
-    reasons.push("Contains spam-trigger words");
-  }
-
-  // Excessive exclamation marks or ALL CAPS penalty
-  const exclamations = (combined.match(/!/g) || []).length;
-  if (exclamations > 2) {
-    score -= 8;
-    reasons.push("Too many exclamation marks");
-  }
-
-  const finalScore = Math.max(0, Math.min(100, Math.round(score)));
-  const label = finalScore >= 80 ? "Strong" : finalScore >= 60 ? "Good" : "Needs work";
-
-  return { score: finalScore, label, reasons };
-}
-
-export default function CampaignStudio({ onClose, onSaved, initialData = null }) {
+export default function CampaignStudio({
+  onClose,
+  onSaved,
+  initialData = null,
+}) {
   const initAud = useMemo(
-    () => parseAudience(initialData?.conditions?.audience || initialData?.audience),
-    [initialData]
+    () =>
+      parseAudience(initialData?.conditions?.audience || initialData?.audience),
+    [initialData],
   );
 
   const initSteps = useMemo(() => {
@@ -181,21 +105,21 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
 
   const [step, setStep] = useState(0);
   const [name, setName] = useState(() =>
-    initialData?.name ? `${initialData.name} (Copy)` : ""
+    initialData?.name ? `${initialData.name} (Copy)` : "",
   );
   const [type, setType] = useState(() => initAud.type || "all");
   const [status, setStatus] = useState(() => initAud.status || "new");
   const [min, setMin] = useState(() =>
-    initAud.min !== undefined ? Number(initAud.min) : 40
+    initAud.min !== undefined ? Number(initAud.min) : 40,
   );
   const [max, setMax] = useState(() =>
-    initAud.max !== undefined ? Number(initAud.max) : 100
+    initAud.max !== undefined ? Number(initAud.max) : 100,
   );
   const [tagId, setTagId] = useState(() =>
-    initAud.tagId ? String(initAud.tagId) : ""
+    initAud.tagId ? String(initAud.tagId) : "",
   );
   const [segmentId, setSegmentId] = useState(() =>
-    initAud.savedSearchId ? String(initAud.savedSearchId) : ""
+    initAud.savedSearchId ? String(initAud.savedSearchId) : "",
   );
   const [tags, setTags] = useState([]);
   const [tagsError, setTagsError] = useState("");
@@ -212,8 +136,8 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
   const [valueProp, setValueProp] = useState("");
   const [prompt, setPrompt] = useState("");
   const [variants, setVariants] = useState(() => initSteps);
-  const [selectedVariant, setSelectedVariant] = useState(() =>
-    initSteps[0]?.id ?? ""
+  const [selectedVariant, setSelectedVariant] = useState(
+    () => initSteps[0]?.id ?? "",
   );
   const [usedFallbackDrafts, setUsedFallbackDrafts] = useState(false);
   const [previewLiveValues, setPreviewLiveValues] = useState(true);
@@ -255,7 +179,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       .then((b) => {
         if (!active) return;
         setSegments(
-          Array.isArray(b) ? b : b?.items || b?.savedSearches || b?.data || []
+          Array.isArray(b) ? b : b?.items || b?.savedSearches || b?.data || [],
         );
       })
       .catch(() => {});
@@ -279,7 +203,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     }
 
     const existing = tags.find(
-      (t) => t.name?.toLowerCase() === trimmed.toLowerCase()
+      (t) => t.name?.toLowerCase() === trimmed.toLowerCase(),
     );
     if (existing) {
       setTagId(String(existing.id));
@@ -316,28 +240,29 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       type === "status"
         ? { type, status }
         : type === "score"
-        ? { type, operator: "between", min: Number(min), max: Number(max) }
-        : type === "tag"
-        ? { type, tagId: Number(tagId) }
-        : type === "segment"
-        ? { type, savedSearchId: Number(segmentId) }
-        : { type: "all" },
-    [type, status, min, max, tagId, segmentId]
+          ? { type, operator: "between", min: Number(min), max: Number(max) }
+          : type === "tag"
+            ? { type, tagId: Number(tagId) }
+            : type === "segment"
+              ? { type, savedSearchId: Number(segmentId) }
+              : { type: "all" },
+    [type, status, min, max, tagId, segmentId],
   );
 
   const audienceLabel =
     type === "all"
       ? "All Leads"
       : type === "status"
-      ? "Status: " + status.replace("_", " ")
-      : type === "score"
-      ? "Lead score " + min + " – " + max
-      : type === "tag"
-      ? "Tag: " +
-        (tags.find((t) => String(t.id) === String(tagId))?.name || "none selected")
-      : "Saved segment: " +
-        (segments.find((s) => String(s.id) === String(segmentId))?.name ||
-          "none selected");
+        ? "Status: " + status.replace("_", " ")
+        : type === "score"
+          ? "Lead score " + min + " – " + max
+          : type === "tag"
+            ? "Tag: " +
+              (tags.find((t) => String(t.id) === String(tagId))?.name ||
+                "none selected")
+            : "Saved segment: " +
+              (segments.find((s) => String(s.id) === String(segmentId))?.name ||
+                "none selected");
 
   const previewLead = sample[0] || {
     name: "Alex Morgan",
@@ -347,7 +272,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
 
   const chosenVariant = useMemo(
     () => variants.find((v) => v.id === selectedVariant) || variants[0] || null,
-    [variants, selectedVariant]
+    [variants, selectedVariant],
   );
 
   const scan = async () => {
@@ -355,14 +280,14 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       return toast.error(
         tags.length === 0
           ? "No tags exist yet. Create a tag below or choose All Leads."
-          : "Select a tag first"
+          : "Select a tag first",
       );
     }
     if (type === "segment" && !segmentId) {
       return toast.error(
         segments.length === 0
           ? "No saved segments found. Choose another audience filter."
-          : "Select a saved segment first"
+          : "Select a saved segment first",
       );
     }
     if (
@@ -392,7 +317,9 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       setCount(total);
       setSample(examples);
       if (total === 0) {
-        toast.warning("0 leads match this filter. Adjust your criteria or assign leads first.");
+        toast.warning(
+          "0 leads match this filter. Adjust your criteria or assign leads first.",
+        );
       } else {
         toast.success(`Audience preview updated: ${total} matching leads`);
       }
@@ -405,7 +332,9 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
 
   const generateCopy = async () => {
     if (count === null || count === 0)
-      return toast.error("Preview a non-empty audience before generating drafts.");
+      return toast.error(
+        "Preview a non-empty audience before generating drafts.",
+      );
     setCopyBusy(true);
     try {
       const result = await campaignService.previewCopy({
@@ -448,7 +377,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       setSelectedVariant(fallbackDrafts[0].id);
       setUsedFallbackDrafts(true);
       toast.warning(
-        "AI draft service is unavailable right now — loaded standard fallback templates instead. You can edit them below."
+        "AI draft service is unavailable right now — loaded standard fallback templates instead. You can edit them below.",
       );
     } finally {
       setCopyBusy(false);
@@ -472,7 +401,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
           return { ...v, subject: editSubject, body: editBody };
         }
         return v;
-      })
+      }),
     );
     setEditingDraftId(null);
     toast.success("Draft updated successfully");
@@ -513,14 +442,14 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     if (count === null || count === 0) {
       setStep(0);
       return toast.error(
-        "Scan an audience with at least 1 matching lead before saving."
+        "Scan an audience with at least 1 matching lead before saving.",
       );
     }
 
     if (!variants || variants.length === 0) {
       setStep(1);
       return toast.error(
-        "Please generate email drafts in Step 2 before saving the campaign."
+        "Please generate email drafts in Step 2 before saving the campaign.",
       );
     }
 
@@ -529,7 +458,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     }
     if (new Date(schedule) <= new Date()) {
       return toast.error(
-        "Choose a future schedule date and time (at least 1 minute ahead)"
+        "Choose a future schedule date and time (at least 1 minute ahead)",
       );
     }
 
@@ -540,8 +469,12 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
         description: [
           "Campaign goal: " + goal + ".",
           "Email tone: " + tone + ".",
-          valueProp.trim() ? "Value proposition: " + valueProp.trim() + "." : "",
-          prompt.trim() ? "Campaign owner direction: " + prompt.trim() + "." : "",
+          valueProp.trim()
+            ? "Value proposition: " + valueProp.trim() + "."
+            : "",
+          prompt.trim()
+            ? "Campaign owner direction: " + prompt.trim() + "."
+            : "",
           usedFallbackDrafts
             ? "Outreach campaign using fallback email templates."
             : "Automated outreach campaign via Gemini AI.",
@@ -564,7 +497,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       toast.success(
         usedFallbackDrafts
           ? `Campaign scheduled for ${count} matching leads using fallback template.`
-          : `Campaign scheduled for ${count} matching leads. Gemini will personalize each email at send time.`
+          : `Campaign scheduled for ${count} matching leads. Gemini will personalize each email at send time.`,
       );
       onSaved?.();
       onClose?.();
@@ -603,7 +536,8 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
               </div>
               {initialData && (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-700 dark:text-teal-300">
-                  <Copy className="h-3.5 w-3.5" /> Cloned from "{initialData.name}"
+                  <Copy className="h-3.5 w-3.5" /> Cloned from "
+                  {initialData.name}"
                 </span>
               )}
             </div>
@@ -639,7 +573,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                         toast.error(
                           count === 0
                             ? "At least 1 matching lead is required before continuing."
-                            : "Preview the audience before continuing."
+                            : "Preview the audience before continuing.",
                         );
                         return;
                       }
@@ -654,7 +588,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                   >
                     {x}
                   </button>
-                )
+                ),
               )}
             </nav>
 
@@ -662,12 +596,14 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
             {step === 0 && (
               <section className="space-y-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <Users className="h-4 w-4 text-teal-600 dark:text-teal-400" /> Define target
-                  audience
+                  <Users className="h-4 w-4 text-teal-600 dark:text-teal-400" />{" "}
+                  Define target audience
                 </h3>
 
                 <div className="grid grid-cols-1 items-stretch gap-5 md:grid-cols-2">
-                  <div className={`${GLASS_CARD} p-5 flex flex-col justify-between`}>
+                  <div
+                    className={`${GLASS_CARD} p-5 flex flex-col justify-between`}
+                  >
                     <div className="space-y-3">
                       <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-800 dark:text-slate-100">
                         Audience criteria
@@ -750,7 +686,8 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                           {/* Inline Tag Creation */}
                           <div className="rounded-xl border border-white/60 bg-white/50 p-2.5 backdrop-blur-md dark:border-white/10 dark:bg-white/[0.04]">
                             <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              <Tag className="h-3 w-3 text-teal-600 dark:text-teal-400" /> Quick-create tag
+                              <Tag className="h-3 w-3 text-teal-600 dark:text-teal-400" />{" "}
+                              Quick-create tag
                             </label>
                             <div className="mt-1.5 flex items-center gap-2">
                               <input
@@ -936,10 +873,12 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
             {step === 1 && (
               <section className="space-y-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <Sparkles className="h-4 w-4 text-teal-600 dark:text-teal-400" /> AI copy studio
+                  <Sparkles className="h-4 w-4 text-teal-600 dark:text-teal-400" />{" "}
+                  AI copy studio
                 </h3>
                 <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Set the direction only. Gemini generates draft variants that you can preview with real lead values and customize.
+                  Set the direction only. Gemini generates draft variants that
+                  you can preview with real lead values and customize.
                 </p>
                 <div className="max-w-2xl">
                   <label className={labelClass}>Prompt or keywords</label>
@@ -1029,7 +968,9 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
 
                   {usedFallbackDrafts && variants.length > 0 && (
                     <div className="rounded-xl border border-amber-300/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-800 backdrop-blur-md dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300">
-                      AI generation is currently unavailable, so standard fallback templates were loaded. Review and customize them before scheduling.
+                      AI generation is currently unavailable, so standard
+                      fallback templates were loaded. Review and customize them
+                      before scheduling.
                     </div>
                   )}
 
@@ -1047,16 +988,15 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                           ? renderTemplateWithLead(v.body, previewLead)
                           : v.body;
                         const draftScore = isEditing
-  ? scoreDraftMail(editSubject, editBody)
-  : scoreDraftMail(v.subject, v.body);
+                          ? scoreDraftMail(editSubject, editBody)
+                          : scoreDraftMail(v.subject, v.body);
 
-const scoreBadgeClass =
-  draftScore.score >= 80
-    ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-    : draftScore.score >= 60
-    ? "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-    : "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300";
-
+                        const scoreBadgeClass =
+                          draftScore.score >= 80
+                            ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : draftScore.score >= 60
+                              ? "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                              : "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300";
 
                         return (
                           <div
@@ -1080,17 +1020,20 @@ const scoreBadgeClass =
 
                               <div className="flex items-center gap-1.5">
                                 <span
-  title={`${draftScore.label}: ${draftScore.reasons.join(" • ")}`}
-  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${scoreBadgeClass}`}
->
-  Score: {draftScore.score}/100
-</span>
+                                  title={`${draftScore.label}: ${draftScore.reasons.join(" • ")}`}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${scoreBadgeClass}`}
+                                >
+                                  Score: {draftScore.score}/100 ·{" "}
+                                  {draftScore.mainReason}
+                                </span>
 
                                 {isEditing ? (
                                   <>
                                     <button
                                       type="button"
-                                      onClick={(e) => saveEditedDraft(e, draftId)}
+                                      onClick={(e) =>
+                                        saveEditedDraft(e, draftId)
+                                      }
                                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-teal-600 text-white hover:bg-teal-700"
                                     >
                                       <Check className="h-3 w-3" /> Save
@@ -1125,7 +1068,9 @@ const scoreBadgeClass =
                                   <input
                                     className={inputClass}
                                     value={editSubject}
-                                    onChange={(e) => setEditSubject(e.target.value)}
+                                    onChange={(e) =>
+                                      setEditSubject(e.target.value)
+                                    }
                                   />
                                 </div>
                                 <div>
@@ -1136,7 +1081,9 @@ const scoreBadgeClass =
                                     rows={8}
                                     className={`${inputClass} resize-y text-xs font-normal leading-relaxed`}
                                     value={editBody}
-                                    onChange={(e) => setEditBody(e.target.value)}
+                                    onChange={(e) =>
+                                      setEditBody(e.target.value)
+                                    }
                                   />
                                 </div>
                               </div>
@@ -1163,8 +1110,8 @@ const scoreBadgeClass =
             {step === 2 && (
               <section className="space-y-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <BarChart3 className="h-4 w-4 text-teal-600 dark:text-teal-400" /> Review &
-                  schedule
+                  <BarChart3 className="h-4 w-4 text-teal-600 dark:text-teal-400" />{" "}
+                  Review & schedule
                 </h3>
                 <div className="grid gap-3 md:grid-cols-3">
                   <div className={`${GLASS_CARD} p-4`}>
@@ -1191,7 +1138,9 @@ const scoreBadgeClass =
                       Email Dispatch
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {usedFallbackDrafts ? "Fallback Template" : "Automated AI Delivery"}
+                      {usedFallbackDrafts
+                        ? "Fallback Template"
+                        : "Automated AI Delivery"}
                     </p>
                   </div>
                 </div>
@@ -1206,7 +1155,9 @@ const scoreBadgeClass =
                   />
                 </div>
 
-                <div className={`${GLASS_CARD} p-4 text-xs space-y-1.5 text-slate-700 dark:text-slate-200`}>
+                <div
+                  className={`${GLASS_CARD} p-4 text-xs space-y-1.5 text-slate-700 dark:text-slate-200`}
+                >
                   <p>
                     <b>Audience:</b> {audienceLabel}
                   </p>
@@ -1224,7 +1175,9 @@ const scoreBadgeClass =
                         }`}
                       >
                         {variants.length}{" "}
-                        {usedFallbackDrafts ? "fallback template(s)" : "AI draft(s)"}{" "}
+                        {usedFallbackDrafts
+                          ? "fallback template(s)"
+                          : "AI draft(s)"}{" "}
                         available
                         {selectedVariant ? " (1 selected)" : ""}
                       </span>
@@ -1244,14 +1197,20 @@ const scoreBadgeClass =
                   <div className={`${GLASS_CARD} p-4 space-y-2`}>
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/60 pb-2 dark:border-white/10">
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-600 dark:text-teal-400">
-                        <Eye className="h-3.5 w-3.5" /> Live sample email preview
+                        <Eye className="h-3.5 w-3.5" /> Live sample email
+                        preview
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        To: {previewLead.name || "Sample Lead"} ({previewLead.email || "alex@acmecorp.com"})
+                        To: {previewLead.name || "Sample Lead"} (
+                        {previewLead.email || "alex@acmecorp.com"})
                       </span>
                     </div>
                     <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                      Subject: {renderTemplateWithLead(chosenVariant.subject, previewLead)}
+                      Subject:{" "}
+                      {renderTemplateWithLead(
+                        chosenVariant.subject,
+                        previewLead,
+                      )}
                     </p>
                     <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                       {renderTemplateWithLead(chosenVariant.body, previewLead)}
@@ -1287,7 +1246,7 @@ const scoreBadgeClass =
                       toast.error(
                         count === 0
                           ? "At least 1 matching lead is required before continuing."
-                          : "Preview the audience before continuing."
+                          : "Preview the audience before continuing.",
                       );
                       return;
                     }
