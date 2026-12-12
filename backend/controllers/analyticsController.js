@@ -4,6 +4,7 @@ const response = require("../utils/response");
 const { AppError } = require("../middleware/errorHandler");
 const { recordAudit } = require("../services/auditService");
 const { publish } = require("../services/webhookService");
+const aiInsightsService = require("../services/aiInsightsService");
 
 const buildInsights = (metrics, recent = {}) => {
   const insights = [];
@@ -131,25 +132,13 @@ const getMyAnalytics = asyncHandler(async (req, res) => {
 });
 
 const getAIAnalytics = asyncHandler(async (req, res) => {
-  const orgId = req.orgId;
-  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  const [total, qualified, searchTotal, unread, myLeads, newLeads7d] = await Promise.all([
-    prisma.lead.count({ where: { orgId } }),
-    prisma.lead.count({ where: { orgId, status: "qualified" } }),
-    prisma.analyticsEvent.count({ where: { orgId } }),
-    prisma.notification.count({ where: { userId: req.user.id, is_read: false } }),
-    prisma.lead.count({ where: { orgId, addedById: req.user.id } }),
-    prisma.lead.count({ where: { orgId, createdAt: { gte: since } } }),
-  ]);
-  const insights = buildInsights(
-    {
-      leads: { total, qualified },
-      searches: { total: searchTotal },
-      notifications: { unread },
-    },
-    { newLeads7d },
-  );
-  return response.success(res, { insights, metrics: { total, qualified, searchTotal, unread, myLeads, newLeads7d } });
+  const forceRefresh = String(req.query.refresh || "").toLowerCase() === "true" || req.query.refresh === "1";
+  const result = await aiInsightsService.getDashboardInsights({
+    orgId: req.orgId,
+    userId: req.user?.id,
+    forceRefresh,
+  });
+  return response.success(res, result);
 });
 
 const getFunnel = asyncHandler(async (req, res) => {

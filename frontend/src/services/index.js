@@ -114,7 +114,7 @@ export const savedSearchService = {
 export const analyticsService = {
   global: () => unwrap(api.get("/analytics/global")),
   me: () => unwrap(api.get("/analytics/me")),
-  insights: () => unwrap(api.get("/analytics/insights")),
+  insights: (params) => unwrap(api.get("/analytics/insights", { params })),
   funnel: () => unwrap(api.get("/analytics/funnel")),
   timeseries: (days) => unwrap(api.get("/analytics/timeseries", { params: { days } })),
 };
