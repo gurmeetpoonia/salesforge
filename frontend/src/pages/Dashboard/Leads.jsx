@@ -35,6 +35,7 @@ import {
   Globe,
   FileSpreadsheet,
   Check,
+  Send,
   Ban,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -233,6 +234,10 @@ const Leads = () => {
 
   const [tags, setTags] = useState([]);
   const [selected, setSelected] = useState([]);
+  const [viewMode, setViewMode] = useState("all"); // "all" | "selected"
+  const [pipelineStats, setPipelineStats] = useState({ total: 0, scraped: 0, selectedCount: 0 });
+  const selectedTag =
+    tags.find((t) => t.slug === "selected-leads" || String(t.name || "").toLowerCase() === "selected leads") || null;
   const [draft, setDraft] = useState({
     name: "",
     email: "",
@@ -437,13 +442,126 @@ const Leads = () => {
     load(1, filters);
   }, []);
 
+  const refreshDashboardMeta = async (explicitTags = null) => {
+    try {
+      const [tagList, st] = await Promise.all([
+        explicitTags ? Promise.resolve(explicitTags) : tagService.list(),
+        leadService.stats().catch(() => null),
+      ]);
+      const normalizedTags = Array.isArray(tagList) ? tagList : [];
+      if (!explicitTags) setTags(normalizedTags);
+      const selTag = normalizedTags.find(
+        (t) => t.slug === "selected-leads" || String(t.name || "").toLowerCase() === "selected leads"
+      );
+      let selectedCount = 0;
+      if (selTag) {
+        const selRes = await leadService.list({ tagId: selTag.id, page: 1, limit: 1 }).catch(() => null);
+        selectedCount = selRes?.total || 0;
+      }
+      const scrapedCount =
+        (st?.bySource || []).find((x) => x.source === "database_search")?.count || 0;
+      setPipelineStats({
+        total: st?.totals?.count ?? total,
+        scraped: scrapedCount,
+        selectedCount,
+      });
+    } catch (_) {}
+  };
+
   useEffect(() => {
-    tagService.list().then(setTags).catch(() => {});
+    refreshDashboardMeta();
     savedSearchService
       .list({ resource: "leads" })
       .then((r) => setSavedSearches(r || []))
       .catch(() => {});
   }, []);
+
+  const ensureSelectedTag = async () => {
+    if (selectedTag) return selectedTag;
+    const created = await tagService.create({ name: "Selected Leads", color: "#00b5ad" });
+    const tagObj = created?.tag ?? created?.data ?? created;
+    const nextTags = [...tags, tagObj];
+    setTags(nextTags);
+    return tagObj;
+  };
+
+  const switchViewMode = (mode) => {
+    setViewMode(mode);
+    setSelected([]);
+    if (mode === "selected") {
+      if (selectedTag) {
+        setFilters((p) => ({ ...p, tagId: String(selectedTag.id) }));
+      }
+    } else {
+      setFilters((p) => ({
+        ...p,
+        tagId: selectedTag && String(p.tagId) === String(selectedTag.id) ? "" : p.tagId,
+      }));
+    }
+  };
+
+  const toggleLeadRow = (id) => {
+    setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const toggleAllLeadRows = () => {
+    setSelected((prev) => (prev.length === items.length ? [] : items.map((l) => l.id)));
+  };
+
+  const addCheckedToSelectedList = async () => {
+    if (selected.length === 0) return;
+    try {
+      const tagObj = await ensureSelectedTag();
+      await leadService.bulkUpdate({ ids: selected, tagId: tagObj.id });
+      toast.success(`Added ${selected.length} lead${selected.length === 1 ? "" : "s"} to Selected List`);
+      setSelected([]);
+      await refreshDashboardMeta();
+      load(page, filters);
+    } catch (err) {
+      toast.error(err.message || "Could not update Selected List");
+    }
+  };
+
+  const removeCheckedFromSelectedList = async () => {
+    if (selected.length === 0 || !selectedTag) return;
+    try {
+      await leadService.bulkUpdate({ ids: selected, removeTagId: selectedTag.id });
+      toast.success(`Removed ${selected.length} lead${selected.length === 1 ? "" : "s"} from Selected List`);
+      setSelected([]);
+      await refreshDashboardMeta();
+      load(1, filters);
+    } catch (err) {
+      toast.error(err.message || "Could not remove from Selected List");
+    }
+  };
+
+  const createCampaignForSelected = async () => {
+    let targetIds = [...selected];
+    if (targetIds.length === 0) {
+      try {
+        let selTag = selectedTag;
+        if (!selTag) {
+          const freshTags = await tagService.list().catch(() => []);
+          const list = Array.isArray(freshTags) ? freshTags : freshTags?.tags || freshTags?.items || [];
+          selTag = list.find(
+            (t) => t.slug === "selected-leads" || String(t.name || "").toLowerCase() === "selected leads"
+          );
+        }
+        if (selTag) {
+          const res = await leadService.list({ tagId: selTag.id, page: 1, limit: 100 });
+          targetIds = (res.items || []).map((l) => l.id);
+        }
+      } catch (err) {
+        toast.error(err?.message || "Could not load Selected List leads");
+        return;
+      }
+    }
+    if (targetIds.length === 0) {
+      toast.info("Select at least one lead first (or add leads to your Selected List).");
+      return;
+    }
+    navigate("/campaigns", { state: { openStudio: true, selectedLeadIds: targetIds } });
+  };
 
   // Auto-apply filters when they change
   useEffect(() => {
@@ -763,13 +881,14 @@ const Leads = () => {
 
     try {
       const res = await leadService.confirmFind(
-        findJobId,
+        findJobId || "candidates",
         selectedLeads
       );
 
       toast.success(
-        `Created ${res.created.length} leads. Skipped ${res.skipped.length}.`
+        `Added ${res.created.length} lead${res.created.length === 1 ? "" : "s"} to CRM & Selected List.${res.skipped.length ? ` Skipped ${res.skipped.length}.` : ""}`
       );
+      refreshDashboardMeta();
 
       // Keep Find Leads open, but drop what was just added (or already existed) from the list.
       const gone = new Set(
@@ -1662,8 +1781,82 @@ const Leads = () => {
         </section>
       ) : (
       <section>
+        {/* Pipeline & Selected Leads Summary Dashboard */}
+        <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div onClick={() => switchViewMode("all")} className={`${tile3d} cursor-pointer`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-xs font-semibold uppercase tracking-wider ${subtext}`}>Total Pipeline</span>
+              <Users className="h-4 w-4 text-sky-500" />
+            </div>
+            <p className={`mt-1.5 text-2xl font-bold ${heading}`}>{pipelineStats.total || total}</p>
+            <p className={`mt-0.5 text-xs ${subtext}`}>All CRM leads</p>
+          </div>
+
+          <div
+            onClick={() => {
+              switchViewMode("all");
+              setFilters((p) => ({ ...p, source: "database_search" }));
+            }}
+            className={`${tile3d} cursor-pointer`}
+          >
+            <div className="flex items-center justify-between">
+              <span className={`text-xs font-semibold uppercase tracking-wider ${subtext}`}>Scraped Leads</span>
+              <Globe className="h-4 w-4 text-teal-500" />
+            </div>
+            <p className={`mt-1.5 text-2xl font-bold ${heading}`}>{pipelineStats.scraped}</p>
+            <p className={`mt-0.5 text-xs ${subtext}`}>Imported via Find Leads</p>
+          </div>
+
+          <div onClick={() => switchViewMode("selected")} className={`${tile3d} cursor-pointer ${viewMode === "selected" ? "ring-2 ring-teal-500/60" : ""}`}>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-teal-600 dark:text-teal-400">Selected List</span>
+              <ListChecks className="h-4 w-4 text-teal-500" />
+            </div>
+            <p className="mt-1.5 text-2xl font-bold text-teal-600 dark:text-teal-400">{pipelineStats.selectedCount}</p>
+            <p className={`mt-0.5 text-xs ${subtext}`}>Click to view selected leads</p>
+          </div>
+
+          <div className={`${tile3d} flex flex-col justify-between`}>
+            <div className="flex items-center justify-between">
+              <span className={`text-xs font-semibold uppercase tracking-wider ${subtext}`}>Campaign Action</span>
+              <Send className="h-4 w-4 text-emerald-500" />
+            </div>
+            <div className="mt-2">
+              <Button
+                type="button"
+                onClick={createCampaignForSelected}
+                disabled={selected.length === 0 && pipelineStats.selectedCount === 0}
+                className="w-full bg-[#00b5ad] text-white hover:bg-[#2dd4bf] text-xs"
+              >
+                <Send className="h-3.5 w-3.5" />
+                {selected.length > 0
+                  ? `Campaign for ${selected.length} Checked`
+                  : `Campaign for Selected (${pipelineStats.selectedCount})`}
+              </Button>
+            </div>
+          </div>
+        </div>
+
         <div className="flex flex-wrap items-end justify-between gap-3 mb-3">
-          <SectionHeading label="Your Leads" darkMode={darkMode} />
+          <div className="flex flex-wrap items-center gap-3">
+            <SectionHeading label={viewMode === "selected" ? "Selected Leads" : "Your Leads"} darkMode={darkMode} />
+            <div className="mb-6 inline-flex rounded-xl border border-white/60 bg-white/50 p-1 text-xs backdrop-blur-md dark:border-white/10 dark:bg-white/[0.04]">
+              <button
+                type="button"
+                onClick={() => switchViewMode("all")}
+                className={`rounded-lg px-3 py-1 font-semibold transition ${viewMode === "all" ? "bg-[#00b5ad] text-white shadow-sm" : subtext}`}
+              >
+                All Leads
+              </button>
+              <button
+                type="button"
+                onClick={() => switchViewMode("selected")}
+                className={`rounded-lg px-3 py-1 font-semibold transition ${viewMode === "selected" ? "bg-[#00b5ad] text-white shadow-sm" : subtext}`}
+              >
+                Selected List ({pipelineStats.selectedCount})
+              </button>
+            </div>
+          </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <input
@@ -1800,6 +1993,32 @@ const Leads = () => {
           )}
         </div>
 
+        {selected.length > 0 && isMember && (
+          <div className={`mb-3 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-teal-500/30 bg-teal-500/10 px-4 py-2.5 text-xs backdrop-blur-md`}>
+            <span className={`font-semibold ${heading}`}>
+              {selected.length} lead{selected.length === 1 ? "" : "s"} checked
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {viewMode !== "selected" && (
+                <Button type="button" variant="secondary" onClick={addCheckedToSelectedList} className="text-xs h-8">
+                  <ListChecks className="h-3.5 w-3.5" /> Add to Selected List
+                </Button>
+              )}
+              {viewMode === "selected" && selectedTag && (
+                <Button type="button" variant="secondary" onClick={removeCheckedFromSelectedList} className="text-xs h-8 text-rose-500">
+                  <X className="h-3.5 w-3.5" /> Remove from Selected
+                </Button>
+              )}
+              <Button type="button" onClick={createCampaignForSelected} className="bg-[#00b5ad] text-white hover:bg-[#2dd4bf] text-xs h-8">
+                <Send className="h-3.5 w-3.5" /> Create Campaign ({selected.length})
+              </Button>
+              <button type="button" onClick={() => setSelected([])} className={`px-2 text-xs hover:underline ${subtext}`}>
+                Clear
+              </button>
+            </div>
+          </div>
+        )}
+
         {error && (
           <ErrorBanner
             error={error}
@@ -1810,7 +2029,7 @@ const Leads = () => {
         <div className={`rounded-2xl border ${card} overflow-hidden`}>
           {loading && items.length === 0 ? (
             <FullPageSpinner compact />
-          ) : items.length === 0 ? (
+          ) : (viewMode === "selected" && !selectedTag) || items.length === 0 ? (
             <EmptyState
               icon={Target}
               title="No leads match your filters"
@@ -1821,6 +2040,13 @@ const Leads = () => {
               <table className="min-w-full divide-y divide-slate-200 text-sm dark:divide-slate-800">
                 <thead className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                   <tr>
+                    <th className="py-3 px-4 w-10">
+                      <GlassCheck
+                        label="Select all visible leads"
+                        checked={items.length > 0 && selected.length === items.length}
+                        onChange={toggleAllLeadRows}
+                      />
+                    </th>
                     <th className="py-3 px-4">Name</th>
                     <th className="py-3 px-4">Email</th>
                     <th className="py-3 px-4">Company</th>
@@ -1842,8 +2068,16 @@ const Leads = () => {
                       }`}
                       onClick={() => navigate(`/leads/${l.id}`)}
                     >
+                      <td className="py-3 px-4" onClick={(e) => e.stopPropagation()}>
+                        <GlassCheck
+                          label={`Select ${l.name}`}
+                          checked={selected.includes(l.id)}
+                          onChange={() => toggleLeadRow(l.id)}
+                        />
+                      </td>
                       <td className={`py-3 px-4 font-medium ${heading}`}>
-                        {l.name}
+                        <div>{l.name}</div>
+                        {l.jobTitle ? <div className={`text-xs font-normal ${subtext}`}>{l.jobTitle}</div> : null}
                       </td>
 
                       <td className={`py-3 px-4 ${body}`}>
@@ -1851,6 +2085,11 @@ const Leads = () => {
                           {l.email}
                           <CopyButton value={l.email} />
                         </div>
+                        {l.phone ? (
+                          <div className={`mt-0.5 flex items-center gap-1 text-xs ${subtext}`}>
+                            <Phone className="h-3 w-3 text-teal-500" /> {l.phone}
+                          </div>
+                        ) : null}
                       </td>
 
                       <td className={`py-3 px-4 ${body}`}>

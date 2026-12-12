@@ -167,6 +167,15 @@ const buildAudienceLeadWhere = async (audience, orgId) => {
     return null;
   }
 
+  if (normalizedAudience.type === "selected") {
+    const leadIds = Array.isArray(normalizedAudience.leadIds)
+      ? normalizedAudience.leadIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+    if (leadIds.length === 0) return null;
+    leadWhere.id = { in: leadIds };
+    return leadWhere;
+  }
+
   if (normalizedAudience.type !== "all") return null;
   return leadWhere;
 };
@@ -645,6 +654,13 @@ const leadMatchesAudience = async (lead, audience, orgId) => {
       });
       if (!savedSearch) return false;
       primaryMatches = matchesSavedSearchFilters(lead, savedSearch.filters);
+      break;
+    }
+    case "selected": {
+      const leadIds = Array.isArray(normalizedAudience.leadIds)
+        ? normalizedAudience.leadIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+        : [];
+      primaryMatches = leadIds.length > 0 && leadIds.includes(Number(lead.id));
       break;
     }
     default:

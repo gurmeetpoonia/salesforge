@@ -37,13 +37,15 @@ const Usage = () => {
           <div className="space-y-3">
             {Object.entries(summary.usage).map(([k, v]) => {
               const used = v.used || 0;
-              const limit = v.limit === null || v.limit === undefined ? "∞" : v.limit;
-              const pct = limit && limit !== "∞" ? Math.min(100, (used / limit) * 100) : 0;
+              const unlimited = v.unlimited ?? (v.limit === null || v.limit === undefined);
+              const pct = unlimited ? 0 : (v.percent ?? Math.min(100, (used / v.limit) * 100));
               return (
                 <div key={k}>
                   <div className="flex items-center justify-between text-xs mb-1">
                     <span className={`font-medium capitalize ${s.heading}`}>{k.replace(/([A-Z])/g, " $1")}</span>
-                    <span className={s.subtext}>{used} / {limit}</span>
+                    <span className={v.exceeded ? "text-red-500 font-semibold" : s.subtext}>
+                      {unlimited ? `${used} used · Unlimited` : `${used} / ${v.limit} · ${v.remaining ?? Math.max(0, v.limit - used)} left`}
+                    </span>
                   </div>
                   <UptoProgressBar value={pct} max={100} darkMode={darkMode} />
                 </div>

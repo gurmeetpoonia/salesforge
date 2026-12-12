@@ -53,6 +53,7 @@ import Contracts from "../pages/Dashboard/Contracts";
 import Tickets from "../pages/Dashboard/Tickets";
 import Surveys from "../pages/Dashboard/Surveys";
 import Campaigns from "../pages/Dashboard/Campaigns";
+import Inbox from "../pages/Dashboard/Inbox";
 import KB from "../pages/Dashboard/KB";
 import HealthScores from "../pages/Dashboard/HealthScores";
 import AIInsights from "../pages/Dashboard/AIInsights";
@@ -132,6 +133,7 @@ const App = () => (
           <Route path="/tickets" element={<Tickets />} />
           <Route path="/surveys" element={<Surveys />} />
           <Route path="/campaigns" element={<Campaigns />} />
+          <Route path="/inbox" element={<Inbox />} />
           <Route path="/kb" element={<KB />} />
           <Route path="/health-scores" element={<HealthScores />} />
           <Route path="/ai-insights" element={<AIInsights />} />

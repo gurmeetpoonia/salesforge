@@ -1,14 +1,13 @@
 const { prisma } = require("../config/postgres");
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
-const { currentPeriod } = require("../utils/planLimits");
-const { getPlan } = require("../utils/planLimits");
+const { currentPeriod, getPlan, meter, periodStart } = require("../utils/planLimits");
 
 const summary = asyncHandler(async (req, res) => {
   const period = currentPeriod();
   const org = await prisma.organization.findUnique({ where: { id: req.orgId } });
   const plan = org?.plan || "FREE";
-  const [counts, usageRecords] = await Promise.all([
+  const [counts, usageRecords, searchGroups] = await Promise.all([
     Promise.all([
       prisma.lead.count({ where: { orgId: req.orgId } }),
       prisma.user.count({ where: { organizationId: req.orgId } }),
@@ -18,6 +17,11 @@ const summary = asyncHandler(async (req, res) => {
       prisma.savedSearch.count({ where: { orgId: req.orgId } }),
     ]),
     prisma.usageRecord.findMany({ where: { orgId: req.orgId, period } }),
+    prisma.intelSearch.groupBy({
+      by: ["module"],
+      where: { orgId: req.orgId, createdAt: { gte: periodStart() } },
+      _count: { _all: true },
+    }),
   ]);
   const limits = getPlan(plan);
   const usage = {};
@@ -27,7 +31,7 @@ const summary = asyncHandler(async (req, res) => {
     const used = usageRecords
       .filter((r) => r.resource === resource)
       .reduce((sum, r) => sum + r.count, 0);
-    usage[resource] = { used, limit: limits[resource] };
+    usage[resource] = meter(used, limits[resource]);
   }
   return response.success(res, {
     period,
@@ -41,6 +45,10 @@ const summary = asyncHandler(async (req, res) => {
       savedSearches: counts[5],
     },
     usage,
+    // Searches this month per Search Tool module (email, domain, person...).
+    searchBreakdown: searchGroups
+      .map((g) => ({ module: g.module, count: g._count._all }))
+      .sort((a, b) => b.count - a.count),
   });
 });
 

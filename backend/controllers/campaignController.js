@@ -184,8 +184,16 @@ const audiencePreview = asyncHandler(async (req, res) => {
   }
 
   const type = audience.type || "all";
-  if (!["all", "status", "tag", "score", "segment"].includes(type)) {
+  if (!["all", "status", "tag", "score", "segment", "selected"].includes(type)) {
     throw new AppError("Unsupported audience type.", 400);
+  }
+  if (type === "selected") {
+    const ids = Array.isArray(audience.leadIds)
+      ? audience.leadIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+    if (ids.length === 0) {
+      throw new AppError("Select at least one lead for this campaign.", 400);
+    }
   }
   if (type === "status" && !["new", "contacted", "qualified", "in_progress", "converted", "closed", "lost"].includes(audience.status)) {
     throw new AppError("A valid lead status is required.", 400);
