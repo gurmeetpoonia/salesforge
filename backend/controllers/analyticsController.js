@@ -6,49 +6,6 @@ const { recordAudit } = require("../services/auditService");
 const { publish } = require("../services/webhookService");
 const aiInsightsService = require("../services/aiInsightsService");
 
-const buildInsights = (metrics, recent = {}) => {
-  const insights = [];
-  const { leads, searches, notifications } = metrics;
-  const { totalLeads = 0, qualified = 0 } = leads || {};
-
-  if (totalLeads > 0 && qualified / totalLeads >= 0.35) {
-    insights.push({
-      type: "positive",
-      title: "Strong qualified-lead ratio",
-      body: `${Math.round((qualified / totalLeads) * 100)}% of your leads are qualified. Consider focusing on closing them.`,
-    });
-  }
-  if ((searches?.total || 0) === 0) {
-    insights.push({
-      type: "warning",
-      title: "Search tools are idle",
-      body: "Try the email, domain, and social search tools to discover new leads.",
-    });
-  }
-  if ((notifications?.unread || 0) > 5) {
-    insights.push({
-      type: "info",
-      title: "Pending notifications",
-      body: "You have unread notifications that may need attention.",
-    });
-  }
-  if (recent?.newLeads7d === 0) {
-    insights.push({
-      type: "warning",
-      title: "No new leads this week",
-      body: "It's been 7 days since a new lead was added. Run a discovery campaign.",
-    });
-  }
-  if (insights.length === 0) {
-    insights.push({
-      type: "info",
-      title: "All metrics look healthy",
-      body: "Keep up the consistent lead flow and search activity.",
-    });
-  }
-  return insights;
-};
-
 const getGlobalAnalytics = asyncHandler(async (req, res) => {
   const orgId = req.orgId;
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
@@ -132,7 +89,9 @@ const getMyAnalytics = asyncHandler(async (req, res) => {
 });
 
 const getAIAnalytics = asyncHandler(async (req, res) => {
-  const forceRefresh = String(req.query.refresh || "").toLowerCase() === "true" || req.query.refresh === "1";
+  const forceRefresh =
+    String(req.query.refresh || "").toLowerCase() === "true" ||
+    req.query.refresh === "1";
   const result = await aiInsightsService.getDashboardInsights({
     orgId: req.orgId,
     userId: req.user?.id,
