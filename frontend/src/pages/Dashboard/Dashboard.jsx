@@ -4,10 +4,12 @@ import { useTheme } from "@/context/ThemeContext";
 import { useAuth } from "@/context/AuthContext";
 import { UptoPage, SectionHeading, UptoCard, UptoToolCard } from "@/components/UI/UptoStyles";
 import { UptoError as ErrorBanner, UptoSpinner as FullPageSpinner, UptoBadge as Badge } from "@/components/UI/UptoHooks";
-import { Activity, BarChart3, TrendingUp, Users, Target, Search, MailCheck, Globe2, Link2, Sparkles, AlertCircle, Zap, ArrowRight } from "lucide-react";
+import { Activity, BarChart3, TrendingUp, Target, Search, Sparkles, Zap } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
+import AIInsightsPanel from "@/components/dashboard/AIInsightsPanel";
+import { toast } from "sonner";
 
 const Dashboard = () => {
   const { theme } = useTheme();
@@ -17,7 +19,9 @@ const Dashboard = () => {
   usePushNotifications(0);
   const [data, setData] = useState(null);
   const [usage, setUsage] = useState(null);
-  const [insights, setInsights] = useState([]);
+  const [insightsData, setInsightsData] = useState(null);
+  const [refreshingInsights, setRefreshingInsights] = useState(false);
+  const [insightsError, setInsightsError] = useState(null);
   const [error, setError] = useState(null);
   const [secondaryError, setSecondaryError] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -44,7 +48,8 @@ const Dashboard = () => {
       if (globalResult.status === "rejected") throw globalResult.reason;
 
       setData(globalResult.value);
-      setInsights(insightsResult.status === "fulfilled" ? insightsResult.value.insights || [] : []);
+      setInsightsData(insightsResult.status === "fulfilled" ? insightsResult.value : null);
+      setInsightsError(insightsResult.status === "rejected" ? "Could not load AI insights." : null);
       setUsage(usageResult.status === "fulfilled" ? usageResult.value : null);
 
       const unavailable = [];
@@ -57,6 +62,22 @@ const Dashboard = () => {
       setError(e.message || "Failed to load dashboard");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleRefreshInsights = async () => {
+    setRefreshingInsights(true);
+    setInsightsError(null);
+    try {
+      const fresh = await analyticsService.insights({ refresh: true });
+      setInsightsData(fresh);
+      toast.success("AI insights refreshed");
+    } catch (e) {
+      const msg = e?.message || "Failed to refresh AI insights.";
+      setInsightsError(msg);
+      toast.error(msg);
+    } finally {
+      setRefreshingInsights(false);
     }
   };
 
@@ -115,35 +136,13 @@ const Dashboard = () => {
       {/* AI Insights */}
       <section>
         <SectionHeading label="AI-Powered Insights" darkMode={darkMode} />
-        <div className={`rounded-2xl p-6 md:p-8 border ${card}`}>
-          <div className="flex items-center justify-between mb-6">
-            <h3 className={`text-base font-semibold ${heading}`}>What your data is telling you</h3>
-            <span className={`text-xs font-semibold px-3 py-1.5 rounded-full ${pill}`}>AI Insights</span>
-          </div>
-          <div className="space-y-3">
-            {insights.length === 0 ? (
-              <p className={`text-sm ${subtext}`}>No insights yet.</p>
-            ) : insights.map((ins, i) => {
-              const Icon = ins.type === "positive" ? TrendingUp : ins.type === "warning" ? AlertCircle : Sparkles;
-              const accent = ins.type === "positive"
-                ? darkMode ? "bg-emerald-900/30 text-emerald-400" : "bg-emerald-50 text-emerald-600"
-                : ins.type === "warning"
-                ? darkMode ? "bg-amber-900/30 text-amber-400" : "bg-amber-50 text-amber-600"
-                : darkMode ? "bg-blue-900/30 text-blue-400" : "bg-blue-50 text-blue-600";
-              return (
-                <div key={i} className={`flex items-start gap-3 rounded-xl p-3 ${darkMode ? "bg-slate-800/40" : "bg-slate-50/60"}`}>
-                  <div className={`mt-0.5 flex h-8 w-8 items-center justify-center rounded-xl ${accent}`}>
-                    <Icon className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <p className={`text-sm font-semibold ${heading}`}>{ins.title}</p>
-                    <p className={`text-sm ${body}`}>{ins.body}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        <AIInsightsPanel
+          insightsData={insightsData}
+          darkMode={darkMode}
+          refreshing={refreshingInsights}
+          error={insightsError}
+          onRefresh={handleRefreshInsights}
+        />
       </section>
 
       {/* Search tools grid matching Maindashboard */}

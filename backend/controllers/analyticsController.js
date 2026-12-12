@@ -4,49 +4,7 @@ const response = require("../utils/response");
 const { AppError } = require("../middleware/errorHandler");
 const { recordAudit } = require("../services/auditService");
 const { publish } = require("../services/webhookService");
-
-const buildInsights = (metrics, recent = {}) => {
-  const insights = [];
-  const { leads, searches, notifications } = metrics;
-  const { totalLeads = 0, qualified = 0 } = leads || {};
-
-  if (totalLeads > 0 && qualified / totalLeads >= 0.35) {
-    insights.push({
-      type: "positive",
-      title: "Strong qualified-lead ratio",
-      body: `${Math.round((qualified / totalLeads) * 100)}% of your leads are qualified. Consider focusing on closing them.`,
-    });
-  }
-  if ((searches?.total || 0) === 0) {
-    insights.push({
-      type: "warning",
-      title: "Search tools are idle",
-      body: "Try the email, domain, and social search tools to discover new leads.",
-    });
-  }
-  if ((notifications?.unread || 0) > 5) {
-    insights.push({
-      type: "info",
-      title: "Pending notifications",
-      body: "You have unread notifications that may need attention.",
-    });
-  }
-  if (recent?.newLeads7d === 0) {
-    insights.push({
-      type: "warning",
-      title: "No new leads this week",
-      body: "It's been 7 days since a new lead was added. Run a discovery campaign.",
-    });
-  }
-  if (insights.length === 0) {
-    insights.push({
-      type: "info",
-      title: "All metrics look healthy",
-      body: "Keep up the consistent lead flow and search activity.",
-    });
-  }
-  return insights;
-};
+const aiInsightsService = require("../services/aiInsightsService");
 
 const getGlobalAnalytics = asyncHandler(async (req, res) => {
   const orgId = req.orgId;
@@ -131,25 +89,15 @@ const getMyAnalytics = asyncHandler(async (req, res) => {
 });
 
 const getAIAnalytics = asyncHandler(async (req, res) => {
-  const orgId = req.orgId;
-  const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  const [total, qualified, searchTotal, unread, myLeads, newLeads7d] = await Promise.all([
-    prisma.lead.count({ where: { orgId } }),
-    prisma.lead.count({ where: { orgId, status: "qualified" } }),
-    prisma.analyticsEvent.count({ where: { orgId } }),
-    prisma.notification.count({ where: { userId: req.user.id, is_read: false } }),
-    prisma.lead.count({ where: { orgId, addedById: req.user.id } }),
-    prisma.lead.count({ where: { orgId, createdAt: { gte: since } } }),
-  ]);
-  const insights = buildInsights(
-    {
-      leads: { total, qualified },
-      searches: { total: searchTotal },
-      notifications: { unread },
-    },
-    { newLeads7d },
-  );
-  return response.success(res, { insights, metrics: { total, qualified, searchTotal, unread, myLeads, newLeads7d } });
+  const forceRefresh =
+    String(req.query.refresh || "").toLowerCase() === "true" ||
+    req.query.refresh === "1";
+  const result = await aiInsightsService.getDashboardInsights({
+    orgId: req.orgId,
+    userId: req.user?.id,
+    forceRefresh,
+  });
+  return response.success(res, result);
 });
 
 const getFunnel = asyncHandler(async (req, res) => {
