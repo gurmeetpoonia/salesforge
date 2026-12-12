@@ -4,6 +4,7 @@ const ctrl = require("../controllers/intelController");
 const { protect } = require("../middleware/authMiddleware");
 const tenantScope = require("../middleware/tenant");
 const validate = require("../middleware/validate");
+const { enforcePlanLimit } = require("../services/usageService");
 const {
   searchIntelSchema,
   getHistorySchema,
@@ -15,7 +16,7 @@ const {
 // Enforce auth and tenant isolation
 router.use(protect, tenantScope);
 
-router.post("/search", validate(searchIntelSchema), ctrl.searchIntel);
+router.post("/search", validate(searchIntelSchema), enforcePlanLimit("searches", "searches"), ctrl.searchIntel);
 router.get("/history", validate(getHistorySchema, "query"), ctrl.getHistory);
 router.patch("/history/:id/pin", validate(togglePinSchema, "params"), ctrl.togglePin);
 router.delete("/history/:id", validate(deleteHistorySchema, "params"), ctrl.deleteHistory);
