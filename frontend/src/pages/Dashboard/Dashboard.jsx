@@ -10,6 +10,7 @@ import { motion } from "framer-motion";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import AIInsightsPanel from "@/components/dashboard/AIInsightsPanel";
 import { toast } from "sonner";
+import InboxOverview from "@/components/dashboard/InboxOverview";
 
 const Dashboard = () => {
   const { theme } = useTheme();
@@ -131,6 +132,12 @@ const Dashboard = () => {
           <UptoCard title="Converted" value={pipeline.converted || 0} icon={TrendingUp} trend={`${conversionRate}% rate`} color="warning" darkMode={darkMode} />
           <UptoCard title="New This Week" value={data.trends.newLeads7d} icon={Sparkles} trend="Last 7 days" color="info" darkMode={darkMode} />
         </div>
+      </section>
+
+      {/* Inbox Overview */}
+      <section>
+        <SectionHeading label="Inbox Overview" darkMode={darkMode} />
+        <InboxOverview darkMode={darkMode} />
       </section>
 
       {/* AI Insights */}
