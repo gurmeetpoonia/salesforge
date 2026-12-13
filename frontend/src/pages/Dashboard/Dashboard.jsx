@@ -10,7 +10,7 @@ import { motion } from "framer-motion";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import AIInsightsPanel from "@/components/dashboard/AIInsightsPanel";
 import { toast } from "sonner";
-
+import InboxOverview from "@/components/dashboard/InboxOverview";
 const Dashboard = () => {
   const { theme } = useTheme();
   const darkMode = theme === "dark";
@@ -134,6 +134,12 @@ const Dashboard = () => {
       </section>
 
       {/* AI Insights */}
+            {/* Inbox Overview */}
+      <section>
+        <SectionHeading label="Inbox Overview" darkMode={darkMode} />
+        <InboxOverview darkMode={darkMode} />
+      </section>
+
       <section>
         <SectionHeading label="AI-Powered Insights" darkMode={darkMode} />
         <AIInsightsPanel

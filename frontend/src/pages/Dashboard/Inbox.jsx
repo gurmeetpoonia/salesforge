@@ -1,5 +1,6 @@
 // Inbox page: every campaign email sent to HR, with the replies that came back.
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { inboxService, campaignService } from "@/services";
 import {
   useUptoStyles,
@@ -139,6 +140,7 @@ const ReplyAnalysis = ({ analysis, s }) => {
 const displayName = (item) => item.leadName || item.recipient;
 
 const Inbox = () => {
+  const [searchParams] = useSearchParams();
   const s = useUptoStyles();
   const { darkMode } = s;
 
@@ -149,7 +151,12 @@ const Inbox = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  const [status, setStatus] = useState("all");
+  const [status, setStatus] = useState(() => {
+  const filter = searchParams.get("status");
+  return ["all", "replied", "waiting", "bounced"].includes(filter)
+    ? filter
+    : "all";
+});
   const [campaignId, setCampaignId] = useState("");
   const [campaigns, setCampaigns] = useState([]);
   const [searchInput, setSearchInput] = useState("");

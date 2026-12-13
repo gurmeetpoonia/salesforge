@@ -465,6 +465,7 @@ export const inboxService = {
   list: (params) => unwrap(api.get("/inbox", { params })),
   get: (id) => unwrap(api.get(`/inbox/${id}`)),
   sync: () => unwrap(api.post("/inbox/sync", {}, { timeout: 60000 })),
+  summary: () => unwrap(api.get("/inbox", { params: { limit: 1 } })),
 };
 
 export const campaignService = {
