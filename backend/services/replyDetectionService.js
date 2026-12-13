@@ -28,6 +28,91 @@ const isAutoReply = ({ from, subject, headersText = "" }) => {
   return false;
 };
 
+// ---- Reply text (shown in the Inbox page) ----
+const MAX_REPLY_CHARS = 4000;
+
+// Keeps what the person wrote and drops the quoted history under it.
+const cleanReplyText = (raw) => {
+  const lines = String(raw || "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const next = lines[i + 1] || "";
+    if (/^\s*On\s.+/i.test(line) && (/wrote:\s*$/i.test(line) || /wrote:\s*$/i.test(next))) break;
+    if (/^\s*-{2,}\s*(original message|forwarded message)\s*-{2,}\s*$/i.test(line)) break;
+    if (/^\s*_{5,}\s*$/.test(line) && /^\s*from:/i.test(next)) break;
+    if (/^\s*from:\s.+/i.test(line) && /^\s*(sent|date):/i.test(next)) break;
+    if (/^\s*>/.test(line)) continue;
+    out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_REPLY_CHARS);
+};
+
+const htmlToText = (html) =>
+  String(html || "")
+    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(p|div|li|tr|h[1-6])>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/&amp;/gi, "&");
+
+// First text part of the given type that is not an attachment.
+const findTextPart = (node, wantType) => {
+  if (!node) return null;
+  if (Array.isArray(node.childNodes) && node.childNodes.length) {
+    for (const child of node.childNodes) {
+      const found = findTextPart(child, wantType);
+      if (found) return found;
+    }
+    return null;
+  }
+  const type = String(node.type || "").toLowerCase();
+  const disposition = String(node.disposition || "").toLowerCase();
+  return type === wantType && disposition !== "attachment" ? node : null;
+};
+
+const readPart = async (client, uid, node) => {
+  const { content } = await client.download(uid, node.part || "1", { uid: true, maxBytes: 200000 });
+  const chunks = [];
+  for await (const chunk of content) chunks.push(chunk);
+  const buf = Buffer.concat(chunks);
+  const charset = String((node.parameters && node.parameters.charset) || "utf-8").toLowerCase();
+  if (/^(utf-?8|us-ascii)$/.test(charset)) return buf.toString("utf8");
+  try {
+    return require("iconv-lite").decode(buf, charset);
+  } catch (_) {
+    return buf.toString("utf8");
+  }
+};
+
+// Reads the readable text of one IMAP message. Returns "" when it cannot be read.
+const fetchReplyText = async (client, uid, bodyStructure) => {
+  try {
+    const plain = findTextPart(bodyStructure, "text/plain");
+    if (plain) return cleanReplyText(await readPart(client, uid, plain));
+    const html = findTextPart(bodyStructure, "text/html");
+    if (html) return cleanReplyText(htmlToText(await readPart(client, uid, html)));
+  } catch (_) {
+    /* the reply is still recorded without its text */
+  }
+  return "";
+};
+
+const loadReplyText = async (message) => {
+  try {
+    if (message.text) return cleanReplyText(message.text);
+    if (typeof message.loadText === "function") return cleanReplyText(await message.loadText());
+  } catch (_) {
+    /* ignore */
+  }
+  return "";
+};
+
 // Records one incoming message. Returns { recorded, reason }.
 const recordReply = async ({ prisma, message, ownAddress = "" }) => {
   const from = extractAddress(message.from);
@@ -52,10 +137,21 @@ const recordReply = async ({ prisma, message, ownAddress = "" }) => {
 
   const dup = await prisma.emailEvent.findFirst({
     where: { type: "REPLIED", metadata: { path: ["imapMessageId"], equals: imapMessageId } },
-    select: { id: true },
+    select: { id: true, metadata: true },
   });
-  if (dup) return { recorded: false, reason: "duplicate" };
+  if (dup) {
+    // A reply saved before reply text was stored: fill the text in once.
+    const dupMeta = dup.metadata || {};
+    if (!dupMeta.replyTextChecked && (message.text || typeof message.loadText === "function")) {
+      const replyText = await loadReplyText(message);
+      await prisma.emailEvent
+        .update({ where: { id: dup.id }, data: { metadata: { ...dupMeta, replyText, replyTextChecked: true } } })
+        .catch(() => {});
+    }
+    return { recorded: false, reason: "duplicate" };
+  }
 
+  const replyText = await loadReplyText(message);
   const meta = sent.metadata || {};
   await prisma.emailEvent.create({
     data: {
@@ -72,6 +168,10 @@ const recordReply = async ({ prisma, message, ownAddress = "" }) => {
         enrollmentId: meta.enrollmentId ?? null,
         leadId: meta.leadId ?? null,
         repliedAt: date.toISOString(),
+        from,
+        replySubject: subject || null,
+        replyText,
+        replyTextChecked: true,
       },
     },
   });
@@ -112,7 +212,7 @@ const pollOnce = async ({ prisma, ImapFlow, config = getConfig() }) => {
       const since = new Date(Date.now() - config.sinceDays * 24 * 60 * 60 * 1000);
       const uids = (await client.search({ since })) || [];
       for (const uid of uids.slice(-500)) {
-        const msg = await client.fetchOne(uid, { envelope: true, headers: ["auto-submitted", "precedence", "x-failed-recipients"] }, { uid: true });
+        const msg = await client.fetchOne(uid, { envelope: true, bodyStructure: true, headers: ["auto-submitted", "precedence", "x-failed-recipients"] }, { uid: true });
         if (!msg || !msg.envelope) continue;
         stats.scanned += 1;
         const res = await recordReply({
@@ -125,6 +225,7 @@ const pollOnce = async ({ prisma, ImapFlow, config = getConfig() }) => {
             inReplyTo: msg.envelope.inReplyTo,
             date: msg.envelope.date,
             headersText: msg.headers ? msg.headers.toString() : "",
+            loadText: () => fetchReplyText(client, uid, msg.bodyStructure),
           },
         });
         if (res.recorded) stats.recorded += 1;
@@ -164,4 +265,4 @@ const start = ({ prisma }) => {
   if (timer.unref) timer.unref();
 };
 
-module.exports = { start, pollOnce, recordReply, isAutoReply, looksLikeReply, extractAddress, getConfig };
+module.exports = { start, pollOnce, recordReply, cleanReplyText, fetchReplyText, isAutoReply, looksLikeReply, extractAddress, getConfig };

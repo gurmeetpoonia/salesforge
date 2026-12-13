@@ -14,7 +14,6 @@ import "./sidebar.css";
 const NAV = [
   { name: "Admin Portal", icon: Shield, path: "/admin-dashboard", adminOnly: true },
   { name: "Dashboard", icon: LayoutDashboard, path: "/dashboard" },
-  { name: "Inbox", icon: Inbox, path: "/inbox" },
   { name: "Insights", icon: BarChart3, path: "/insights" },
   { name: "Leads", icon: Briefcase, path: "/leads" },
   { name: "Deals", icon: TrendingUp, path: "/deals" },
@@ -53,6 +52,7 @@ const NAV = [
   ]},
   { name: "Marketing", icon: null, children: [
     { name: "Campaigns", icon: Megaphone, path: "/campaigns" },
+    { name: "Inbox", icon: Inbox, path: "/inbox" },
     { name: "Health scores", icon: Heart, path: "/health-scores" },
     { name: "AI insights", icon: Brain, path: "/ai-insights" },
   ]},

@@ -461,6 +461,12 @@ export const ticketService = {
   metrics: () => unwrap(api.get("/tickets/metrics")),
 };
 
+export const inboxService = {
+  list: (params) => unwrap(api.get("/inbox", { params })),
+  get: (id) => unwrap(api.get(`/inbox/${id}`)),
+  sync: () => unwrap(api.post("/inbox/sync", {}, { timeout: 60000 })),
+};
+
 export const campaignService = {
   list: (params) => unwrapList(api.get("/campaigns", { params })),
   previewAudience: (audience) => unwrap(api.post("/campaigns/audience-preview", { audience })),
