@@ -258,6 +258,7 @@ const tasks = {
 
           // Call the Gemini-powered sender
           let sendErrorReason = null;
+          let sentContent = null;
           // Same id is used for the tracking pixel/links and the SENT event, so opens/clicks match.
           const trackingMessageId = `${Date.now()}-${enrollment.id}`;
           const sent = await sendCampaignEmail({
@@ -267,6 +268,9 @@ const tasks = {
             messageId: trackingMessageId,
             onError: (msg) => {
               sendErrorReason = msg;
+            },
+            onSent: (content) => {
+              sentContent = content;
             },
           });
 
@@ -331,6 +335,9 @@ const tasks = {
                 enrollmentId: enrollment.id,
                 leadId: enrollment.leadId || null,
                 step: enrollment.currentStep,
+                // The real subject and text, shown in the Inbox page.
+                emailSubject: sentContent && sentContent.subject ? String(sentContent.subject).slice(0, 300) : null,
+                emailBody: sentContent && sentContent.body ? String(sentContent.body).slice(0, 8000) : null,
               },
             },
           });

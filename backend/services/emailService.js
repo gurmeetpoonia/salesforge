@@ -163,7 +163,7 @@ const verifyConnection = async () => {
  * @param {object} opts.enrollment
  * @returns {Promise<boolean>}
  */
-const sendCampaignEmail = async ({ lead, campaign, enrollment, onError, messageId }) => {
+const sendCampaignEmail = async ({ lead, campaign, enrollment, onError, onSent, messageId }) => {
 const recipientEmail = lead?.email || enrollment?.email;
 
 if (!recipientEmail) {
@@ -270,6 +270,15 @@ const sentOk = await send({
 
 if (!sentOk && typeof onError === "function") {
   onError("SMTP server rejected or failed to deliver email");
+}
+
+if (sentOk && typeof onSent === "function") {
+  // Lets the caller save exactly what was sent (shown in the Inbox page).
+  try {
+    onSent({ subject: generated.subject, body: generated.body });
+  } catch (_) {
+    /* never block sending */
+  }
 }
 
 return sentOk;
