@@ -163,4 +163,21 @@
   #root {
     min-height: 100vh;
   }
+
+  /* Native <select> dropdown lists are painted by the browser, not by the select's own
+     classes. Without this, dark mode shows a white list with light text (unreadable). */
+  select {
+    color-scheme: light;
+  }
+  .dark select {
+    color-scheme: dark;
+  }
+  select option,
+  select optgroup {
+    background-color: hsl(var(--popover));
+    color: hsl(var(--popover-foreground));
+  }
+  select option:disabled {
+    color: hsl(var(--muted-foreground));
+  }
 }
