@@ -10,5 +10,6 @@ router.use(protect, tenantScope);
 router.get("/", ctrl.list);
 router.post("/sync", permit("MEMBER"), ctrl.sync);
 router.get("/:id", ctrl.get);
+router.post("/:id/read", permit("MEMBER"), ctrl.markRead);
 
 module.exports = router;
