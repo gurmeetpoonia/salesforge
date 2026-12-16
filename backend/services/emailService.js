@@ -291,9 +291,53 @@ return sentOk;
 
 }
 };
+/**
+ * Sends a one-to-one reply from the Inbox page (no tracking pixel, no bulk headers).
+ * The reply is threaded with the lead's email through In-Reply-To / References.
+ *
+ * @param {object} opts
+ * @param {string} opts.to          - Recipient (the person who replied)
+ * @param {string} opts.subject     - Subject line (normally "Re: ...")
+ * @param {string} opts.text        - Plain-text body typed by the user
+ * @param {string} [opts.inReplyTo] - Message-ID of the email being answered
+ * @returns {Promise<{ok: boolean, messageId?: string, error?: string}>}
+ */
+const sendReply = async ({ to, subject, text, inReplyTo }) => {
+  const transporter = getTransporter();
+  if (!transporter) {
+    return { ok: false, error: "Email sending is not configured (SMTP_USER / SMTP_PASS missing)." };
+  }
+  const sender = process.env.SMTP_USER || process.env.EMAIL_USER;
+  const from = process.env.EMAIL_FROM || `"SalesForge" <${sender}>`;
+  const escapeHtml = (value) =>
+    String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  const html = `<div style="font-family:sans-serif;line-height:1.5;color:#222">${escapeHtml(text).replace(/\r?\n/g, "<br>")}</div>`;
+  try {
+    const info = await transporter.sendMail({
+      from,
+      to,
+      subject,
+      text,
+      html,
+      replyTo: process.env.EMAIL_REPLY_TO || sender,
+      ...(inReplyTo ? { inReplyTo, references: inReplyTo } : {}),
+    });
+    return { ok: true, messageId: info.messageId };
+  } catch (err) {
+    console.error("[EmailService] Failed to send reply:", err.message || err);
+    return { ok: false, error: err.message || "SMTP error" };
+  }
+};
+
 module.exports = {
   send,
   sendNotificationEmail,
   verifyConnection,
   sendCampaignEmail,
+  sendReply,
 };

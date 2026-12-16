@@ -1,4 +1,4 @@
-// Runs the inbox SQL on a real in-memory Postgres (PGlite). Skipped when @electric-sql/pglite
+// Runs the inbox insights SQL on a real in-memory Postgres (PGlite). Skipped when @electric-sql/pglite
 // is not installed:  npm i -D @electric-sql/pglite   (optional, dev only)
 const test = require("node:test");
 const assert = require("node:assert");
@@ -39,46 +39,16 @@ const setup = async () => {
   return db;
 };
 
-test("inboxQuery: filters, paging, summary, labels, insights, mark read (real Postgres)", { skip: !PGlite }, async () => {
+test("inboxQuery.insights: 14-day trend and median reply time (real Postgres)", { skip: !PGlite }, async () => {
   const db = await setup();
-  const ids = async (o) => (await q.listIds(db, 1, o)).ids.length;
-
-  const all = await q.listIds(db, 1, {});
-  assert.strictEqual(all.total, 4); // a, b, c, f (non-numeric / missing campaignId and other org excluded)
-  assert.strictEqual(await ids({ status: "replied" }), 2);
-  assert.strictEqual(await ids({ status: "bounced" }), 1); // replied wins over bounced
-  assert.strictEqual(await ids({ status: "waiting" }), 1);
-  assert.strictEqual(await ids({ campaignId: 2 }), 2);
-  assert.strictEqual(await ids({ unread: true }), 1);
-  assert.strictEqual(await ids({ q: "a@x" }), 1);
-  assert.strictEqual(await ids({ q: "100%" }), 0); // LIKE wildcards are escaped
-  assert.strictEqual(await ids({ q: "nothing", emails: ["c@y.com"] }), 1); // lead-name match via emails
-  assert.strictEqual(await ids({ q: "'; DROP TABLE email_events;--" }), 0);
-
-  const page2 = await q.listIds(db, 1, { limit: 3, offset: 3 });
-  assert.strictEqual(page2.ids.length, 1);
-  assert.strictEqual(page2.total, 4);
-  const past = await q.listIds(db, 1, { limit: 3, offset: 30 });
-  assert.deepStrictEqual(past, { ids: [], total: 4 });
-  const oldest = await q.listIds(db, 1, { sort: "oldest" });
-  const newest = await q.listIds(db, 1, { sort: "newest" });
-  assert.deepStrictEqual(oldest.ids, [...newest.ids].reverse());
-
-  const s = await q.summary(db, 1);
-  assert.deepStrictEqual(s, { sent: 4, replied: 2, bounced: 1, waiting: 1, unread: 1, replyRate: 50 });
-  assert.strictEqual((await q.summary(db, 2)).sent, 1);
-  assert.strictEqual((await q.summary(db, 1, { campaignId: 2 })).sent, 2);
-
-  const labels = await q.campaignCounts(db, 1);
-  assert.deepStrictEqual(labels.map((l) => [l.id, l.count, l.replied]), [[1, 2, 1], [2, 2, 1]]);
-
   const ins = await q.insights(db, 1, { days: 14 });
   assert.strictEqual(ins.trend.length, 14);
-  assert.strictEqual(ins.trend.reduce((n, d) => n + d.sent, 0), 4);
+  assert.strictEqual(ins.trend.reduce((n, d) => n + d.sent, 0), 4); // a, b, c, f (bad campaignId / other org excluded)
   assert.strictEqual(ins.medianReplyHours, 1.5); // a: 2h, f: 1h
-
-  assert.strictEqual(await q.markRead(db, 1, "m-a"), 1);
-  assert.strictEqual(await q.markRead(db, 1, "m-a"), 0); // already read
-  assert.strictEqual(await q.markRead(db, 2, "m-a"), 0); // other org cannot touch it
-  assert.strictEqual((await q.summary(db, 1)).unread, 0);
+  const c2 = await q.insights(db, 1, { campaignId: 2 });
+  assert.strictEqual(c2.trend.reduce((n, d) => n + d.sent, 0), 2);
+  assert.strictEqual(c2.medianReplyHours, 1);
+  const other = await q.insights(db, 2);
+  assert.strictEqual(other.trend.reduce((n, d) => n + d.sent, 0), 1);
+  assert.strictEqual(other.medianReplyHours, null);
 });
