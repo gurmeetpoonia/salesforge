@@ -918,9 +918,16 @@ const Inbox = () => {
                           </div>
                           <p className="mt-1.5 text-sm font-medium text-slate-900 dark:text-white">{detail.subject}</p>
                           {detail.hasBody ? (
-                            <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700 dark:text-slate-200">
-                              {detail.body}
-                            </p>
+                            <>
+                              <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-700 dark:text-slate-200">
+                                {detail.body}
+                              </p>
+                              {detail.bodySource === "campaign_draft" && (
+                                <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400">
+                                  The exact text was not saved for this older email. Showing the campaign draft.
+                                </p>
+                              )}
+                            </>
                           ) : (
                             <p className="mt-1 text-xs italic text-slate-500 dark:text-slate-400">
                               The text of this email was not saved (it was sent before the Inbox existed).

@@ -154,3 +154,23 @@ test("recordReply stores the reply text, and fills it in later for an already sa
   await recordReply({ prisma: prisma({ id: 44, metadata: { replyTextChecked: true } }), message: message() });
   assert.equal(updated.length, 0);
 });
+
+test("sent body: <br> tags are cleaned, and old emails fall back to the campaign draft", async () => {
+  const dirty = sentRow({ metadata: { campaignId: 7, leadId: 3, emailBody: "Hi Asha,<br><br>We help&nbsp;teams.<br>Best" } });
+  const [a] = await buildItems(5, [dirty], { db: makeDb(), full: true });
+  assert.equal(a.body, "Hi Asha,\n\nWe help teams.\nBest");
+  assert.equal(a.bodySource, "sent");
+
+  const old = sentRow({ id: 2, messageId: "m-2", metadata: { campaignId: 7, leadId: 3 } });
+  const db = makeDb({
+    leads: [{ id: 3, name: "Asha Rao", email: "hr@acme.com", companyName: "Acme", jobTitle: "HR" }],
+    campaigns: [{ id: 7, name: "Spring", actions: [{ type: "SEND_EMAIL", subject: "Hi", body: "Hi {{first_name}},<br>Offer for [Company]." }] }],
+  });
+  const [b] = await buildItems(5, [old], { db, full: true });
+  assert.equal(b.body, "Hi Asha,\nOffer for Acme.");
+  assert.equal(b.bodySource, "campaign_draft");
+  assert.equal(b.hasBody, true);
+  const [c] = await buildItems(5, [old], { db: makeDb(), full: true });
+  assert.equal(c.hasBody, false);
+  assert.equal(c.bodySource, "none");
+});
