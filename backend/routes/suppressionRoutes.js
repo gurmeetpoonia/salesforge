@@ -9,8 +9,11 @@ const ctrl = require("../controllers/suppressionController");
 // Public unsubscribe routes (no login)
 router.get("/public/unsubscribe", ctrl.validateUnsubscribe);
 router.post("/public/unsubscribe", ctrl.confirmUnsubscribe);
+router.get("/public/complaint", ctrl.validateComplaint);
+router.post("/public/complaint", ctrl.confirmComplaint);
 
 // Authenticated & org-scoped routes
+router.get("/stats", protect, tenantScope, ctrl.stats);
 router.get("/", protect, tenantScope, ctrl.list);
 router.post("/", protect, tenantScope, ctrl.addManual);
 router.delete("/:id", protect, tenantScope, permit("ADMIN"), ctrl.remove);

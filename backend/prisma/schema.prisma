@@ -1525,4 +1525,5 @@ enum SuppressionReason {
   UNSUBSCRIBED
   BOUNCED
   MANUAL_DNC
+  COMPLAINT
 }

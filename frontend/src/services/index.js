@@ -533,6 +533,11 @@ export const suppressionService = {
     unwrap(api.get("/suppressions/public/unsubscribe", { params: { token } })),
   confirmUnsubscribe: (token) =>
     unwrap(api.post("/suppressions/public/unsubscribe", { token })),
+  validateComplaintToken: (token) =>
+    unwrap(api.get("/suppressions/public/complaint", { params: { token } })),
+  confirmComplaint: (token, payload = {}) =>
+    unwrap(api.post("/suppressions/public/complaint", { token, ...payload })),
+  stats: () => unwrap(api.get("/suppressions/stats")),
   list: (params) => unwrapList(api.get("/suppressions", { params })),
   add: (data) => unwrap(api.post("/suppressions", data)),
   remove: (id) => unwrap(api.delete(`/suppressions/${id}`)),
