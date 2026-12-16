@@ -9,7 +9,10 @@ router.use(protect, tenantScope);
 
 router.get("/", ctrl.list);
 router.post("/sync", permit("MEMBER"), ctrl.sync);
+router.post("/read-all", permit("MEMBER"), ctrl.markAllRead);
 router.get("/:id", ctrl.get);
 router.post("/:id/read", permit("MEMBER"), ctrl.markRead);
+router.patch("/:id/label", permit("MEMBER"), ctrl.setLabel);
+router.post("/:id/reply", permit("MEMBER"), ctrl.reply);
 
 module.exports = router;

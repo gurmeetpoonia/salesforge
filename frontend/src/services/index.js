@@ -465,8 +465,11 @@ export const inboxService = {
   list: (params) => unwrap(api.get("/inbox", { params })),
   get: (id) => unwrap(api.get(`/inbox/${id}`)),
   sync: () => unwrap(api.post("/inbox/sync", {}, { timeout: 60000 })),
-  markRead: (id) => unwrap(api.post(`/inbox/${id}/read`, {})),
   summary: () => unwrap(api.get("/inbox", { params: { limit: 1 } })),
+  markRead: (id, read = true) => unwrap(api.post(`/inbox/${id}/read`, { read })),
+  markAllRead: () => unwrap(api.post("/inbox/read-all", {})),
+  setLabel: (id, label) => unwrap(api.patch(`/inbox/${id}/label`, { label })),
+  reply: (id, body, subject) => unwrap(api.post(`/inbox/${id}/reply`, { body, subject }, { timeout: 60000 })),
 };
 
 export const campaignService = {
