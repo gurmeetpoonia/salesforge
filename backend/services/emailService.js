@@ -71,7 +71,7 @@ const getTransporter = () => {
  * @param {string} [opts.text]      – Plain-text fallback (recommended)
  * @returns {Promise<boolean>} true if accepted by the SMTP server, false otherwise
  */
-const send = async ({ to, subject, html, text }) => {
+const send = async ({ to, subject, html, text, returnMessageId = false }) => {
   const transporter = getTransporter();
 
   if (!transporter) {
@@ -106,7 +106,7 @@ const send = async ({ to, subject, html, text }) => {
     });
 
     console.log(`[EmailService] Email sent to ${to} | messageId: ${info.messageId}`);
-    return true;
+    return returnMessageId ? { sent: true, messageId: info.messageId, subject } : true;
   } catch (err) {
     console.error("[EmailService] Failed to send email via SMTP:", err.message || err);
     return false;
@@ -282,6 +282,7 @@ const sentOk = await send({
   subject: generated.subject,
   html: htmlWithFooter,
   text: generated.body,
+  returnMessageId: true,
 });
 
 if (!sentOk && typeof onError === "function") {

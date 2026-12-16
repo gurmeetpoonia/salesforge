@@ -1,5 +1,6 @@
 // Campaign management - marketing automation and email campaigns.
 const { prisma } = require("../config/postgres");
+const { rankTopRepliedRecipients } = require("../services/emailReplyTrackingService");
 const { AppError } = require("../middleware/errorHandler");
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
@@ -853,6 +854,7 @@ const optimization = asyncHandler(async (req, res) => {
       replyRate: 0,
       bounceRate: 0,
       lastSentAt: null,
+      topRepliedRecipients: [],
       recommendations: [],
     };
 
@@ -922,6 +924,7 @@ const optimization = asyncHandler(async (req, res) => {
       select: {
         messageId: true,
         type: true,
+        recipient: true,
       },
     });
 
@@ -939,6 +942,7 @@ const optimization = asyncHandler(async (req, res) => {
     const bounced = uniqueByType("BOUNCED");
     const delivered = Math.max(uniqueByType("DELIVERED"), sent - bounced);
 
+    const topRepliedRecipients = rankTopRepliedRecipients(engagementEvents, 10);
     const openRate = pct(opened, sent);
     const clickRate = pct(clicked, sent);
     const replyRate = pct(replied, sent);
@@ -990,6 +994,7 @@ const optimization = asyncHandler(async (req, res) => {
       clicked,
       replied,
       bounced,
+      topRepliedRecipients,
       openRate,
       clickRate,
       replyRate,

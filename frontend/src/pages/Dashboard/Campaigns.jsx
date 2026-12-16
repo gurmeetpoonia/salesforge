@@ -602,6 +602,23 @@ const CampaignOptimization = ({
                         ) : (
                           <span className="text-xs text-slate-400">No suggestions yet</span>
                         )}
+                        {Array.isArray(c.topRepliedRecipients) && c.topRepliedRecipients.length > 0 && (
+                          <div className="mt-2.5 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-2.5 text-xs">
+                            <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                              Top Replied Recipients
+                            </p>
+                            <div className="space-y-1">
+                              {c.topRepliedRecipients.slice(0, 3).map((r) => (
+                                <div key={r.recipient} className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className="truncate text-slate-700 dark:text-slate-200">{r.recipient}</span>
+                                  <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                    {r.replies} {r.replies === 1 ? "reply" : "replies"}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );

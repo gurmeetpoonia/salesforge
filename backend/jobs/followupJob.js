@@ -321,13 +321,14 @@ const tasks = {
             continue;
           }
 
-          // Record sent event
+          // Record sent event (keeps trackingMessageId for opens/clicks + smtpMessageId for reply matching)
+          const smtpMessageId = sent && typeof sent === "object" && sent.messageId ? sent.messageId : null;
           await prisma.emailEvent.create({
             data: {
               orgId: enrollment.sequence.orgId,
               type: "SENT",
               recipient: enrollment.email,
-              subject: campaign.name || "Campaign Email",
+              subject: (sent && typeof sent === "object" && sent.subject) || campaign.name || "Campaign Email",
               messageId: trackingMessageId,
               metadata: {
                 sequenceId: enrollment.sequenceId,
@@ -335,6 +336,7 @@ const tasks = {
                 enrollmentId: enrollment.id,
                 leadId: enrollment.leadId || null,
                 step: enrollment.currentStep,
+                ...(smtpMessageId ? { smtpMessageId } : {}),
                 // The real subject and text, shown in the Inbox page.
                 emailSubject: sentContent && sentContent.subject ? String(sentContent.subject).slice(0, 300) : null,
                 emailBody: sentContent && sentContent.body ? String(sentContent.body).slice(0, 8000) : null,
