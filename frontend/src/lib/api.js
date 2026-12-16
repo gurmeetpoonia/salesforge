@@ -78,7 +78,10 @@ api.interceptors.response.use(
       window.location.pathname.startsWith("/admin") ||
       window.location.pathname.startsWith("/admin-login")
     );
-    const isOnPublicUnsubscribe = typeof window !== "undefined" && window.location.pathname.startsWith("/unsubscribe");
+    const isOnPublicUnsubscribe = typeof window !== "undefined" && (
+      window.location.pathname.startsWith("/unsubscribe") ||
+      window.location.pathname.startsWith("/report-spam")
+    );
 
     if (status === 401 && !isAuthRequest) {
       tokenStore.clear();

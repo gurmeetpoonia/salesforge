@@ -61,6 +61,9 @@ test("appendUnsubscribeFooter injects a valid signed unsubscribe link", () => {
   assert.ok(match, "Expected unsubscribe link with token in footer");
   const decoded = verifyUnsubscribeToken(decodeURIComponent(match[1]));
   assert.deepEqual(decoded, { orgId: 3, email: "lead@test.com", leadId: 10 });
+  const complaintMatch = html.match(/\/report-spam\?token=([^"&]+)/);
+  assert.ok(complaintMatch, "Expected report-spam link with signed token in footer");
+  assert.deepEqual(verifyUnsubscribeToken(decodeURIComponent(complaintMatch[1])), decoded);
 });
 
 test("GET validateUnsubscribe validates without mutating DB and rejects tampered tokens", async () => {
@@ -140,6 +143,42 @@ test("POST confirmUnsubscribe suppresses email, stops sequences, and marks lead 
     assert.equal(sequencesStopped, true);
     assert.equal(leadMarkedDnc, true);
     assert.equal(eventLogged, true);
+  } finally {
+    prisma.suppression.upsert = origUpsert;
+    prisma.sequenceEnrollment.updateMany = origEnrollUpdate;
+    prisma.lead.updateMany = origLeadUpdate;
+    prisma.emailEvent.create = origEventCreate;
+  }
+});
+
+test("POST confirmComplaint records COMPLAINT suppression, stops sequences, and logs COMPLAINED", async () => {
+  const origUpsert = prisma.suppression.upsert;
+  const origEnrollUpdate = prisma.sequenceEnrollment.updateMany;
+  const origLeadUpdate = prisma.lead.updateMany;
+  const origEventCreate = prisma.emailEvent.create;
+  let suppressionData = null;
+  let eventData = null;
+  let stopped = false;
+  prisma.suppression.upsert = async (args) => { suppressionData = args.create; return args.create; };
+  prisma.sequenceEnrollment.updateMany = async () => { stopped = true; return { count: 1 }; };
+  prisma.lead.updateMany = async () => ({ count: 1 });
+  prisma.emailEvent.create = async (args) => { eventData = args.data; return {}; };
+  try {
+    const token = signUnsubscribeToken({ orgId: 9, email: "Spam@Example.com" });
+    const result = await runController(suppressionController.confirmComplaint, {
+      body: { token, category: "Receiving too many emails", details: "Received 3 emails in one day." },
+      query: {},
+      ip: "127.0.0.1",
+      headers: { "user-agent": "node-test" },
+    });
+    assert.equal(result.err, null);
+    assert.equal(result.res.body.data.complained, true);
+    assert.equal(suppressionData.reason, "COMPLAINT");
+    assert.equal(suppressionData.email, "spam@example.com");
+    assert.equal(stopped, true);
+    assert.equal(eventData.type, "COMPLAINED");
+    assert.equal(eventData.metadata.category, "Receiving too many emails");
+    assert.equal(eventData.metadata.details, "Received 3 emails in one day.");
   } finally {
     prisma.suppression.upsert = origUpsert;
     prisma.sequenceEnrollment.updateMany = origEnrollUpdate;

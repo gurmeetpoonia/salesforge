@@ -3,6 +3,7 @@ import {
   BrowserRouter, Routes, Route, Navigate, useLocation,
 } from "react-router-dom";
 import Unsubscribe from "../pages/Auth/Unsubscribe";
+import ReportSpam from "../pages/Auth/ReportSpam";
 import SuppressionList from "../pages/Dashboard/SuppressionList";
 import ErrorBoundary from "../ErrorBoundary";
 import { useAuth } from "@/context/AuthContext";
@@ -92,6 +93,7 @@ const App = () => (
         <Route path="/admin-login" element={<ErrorBoundary><AdminLogin /></ErrorBoundary>} />
         <Route path="/invite/accept" element={<ErrorBoundary><AcceptInvite /></ErrorBoundary>} />
         <Route path="/unsubscribe" element={<ErrorBoundary><Unsubscribe /></ErrorBoundary>} />
+        <Route path="/report-spam" element={<ErrorBoundary><ReportSpam /></ErrorBoundary>} />
 
         <Route element={<RequireAuth><ErrorBoundary><DashboardLayout /></ErrorBoundary></RequireAuth>}>
           <Route path="/dashboard" element={<Dashboard />} />
