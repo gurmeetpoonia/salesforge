@@ -17,7 +17,6 @@ const NAV = [
   { name: "Dashboard", icon: LayoutDashboard, path: "/dashboard" },
   { name: "Insights", icon: BarChart3, path: "/insights" },
   { name: "Leads", icon: Briefcase, path: "/leads" },
-  { name: "Inbox", icon: Inbox, path: "/inbox" },
   { name: "Deals", icon: TrendingUp, path: "/deals" },
   { name: "Quotes", icon: QuoteIcon, path: "/quotes" },
   { name: "Products", icon: Package, path: "/products" },
@@ -54,6 +53,7 @@ const NAV = [
   ]},
   { name: "Marketing", icon: null, children: [
     { name: "Campaigns", icon: Megaphone, path: "/campaigns" },
+    { name: "Inbox", icon: Inbox, path: "/inbox" },
     { name: "Health scores", icon: Heart, path: "/health-scores" },
     { name: "AI insights", icon: Brain, path: "/ai-insights" },
   ]},
@@ -173,6 +173,14 @@ const Sidebar = ({ isMobileOpen, onMobileClose }) => {
                         <child.icon className={`h-4 w-4 shrink-0 ${isExpanded || isMobileOpen ? "mr-2" : ""}`} />
                       )}
                       {(isExpanded || isMobileOpen) && <span className="truncate">{child.name}</span>}
+                      {child.path === "/inbox" && inboxUnread > 0 &&
+                        ((isExpanded || isMobileOpen) ? (
+                          <span className="ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                            {inboxUnread > 99 ? "99+" : inboxUnread}
+                          </span>
+                        ) : (
+                          <span className="absolute right-2 top-1.5 h-2.5 w-2.5 rounded-full bg-red-500" />
+                        ))}
                     </button>
                   );
                 })}
