@@ -1139,6 +1139,7 @@ const generateDrafts = asyncHandler(async (req, res) => {
     valueProposition: String(valueProposition || "").slice(0, 1000),
     audienceLabel: String(audienceLabel || "").slice(0, 200),
     lead: lead && typeof lead === "object" ? lead : null,
+    senderName: req.user?.name || null,
   });
   return response.success(res, { drafts });
 });

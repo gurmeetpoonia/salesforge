@@ -20,6 +20,7 @@ const { trackLinks, addOpenPixel } = require("../utils/emailTracking");
 
 const nodemailer = require("nodemailer");
 const { cleanMailText } = require("../utils/mailText");
+const { fillSenderName } = require("../utils/placeholders");
 const { appendUnsubscribeFooter } = require("./suppressionService");
 const {
   personalizeCampaignEmail,
@@ -190,10 +191,24 @@ const selectedDraft = approvedAction?.subject && approvedAction?.body
   ? { subject: approvedAction.subject, body: approvedAction.body }
   : null;
 
+// The person who signs the email: the campaign owner (or EMAIL_SENDER_NAME if set).
+let senderName = String(campaign?.user?.name || "").trim();
+if (!senderName && campaign?.userId) {
+  try {
+    const { prisma } = require("../config/postgres");
+    const owner = await prisma.user.findUnique({ where: { id: campaign.userId }, select: { name: true } });
+    senderName = String(owner?.name || "").trim();
+  } catch (_) {
+    /* sender name stays empty */
+  }
+}
+if (!senderName) senderName = String(process.env.EMAIL_SENDER_NAME || "").trim();
+
 let generated;
 
 try {
   generated = await personalizeCampaignEmail({
+    senderName,
     name: lead.name,
     company: lead.companyName,
     jobTitle: lead.jobTitle,
@@ -236,7 +251,7 @@ if (!generated?.subject || !generated?.body) {
     "Best regards"
   ].join("\n");
 
-  generated = { subject, body };
+  generated = { subject, body: fillSenderName(body, senderName) };
   console.log("[EmailService] Using fallback email template for campaign preview/send.");
 }
 

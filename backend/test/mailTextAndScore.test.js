@@ -30,3 +30,21 @@ test("scoreDraftMail: <br> does not change the score and two different drafts ge
   assert.notEqual(c.score, d.score);
   assert.ok(typeof a.tieBreaker === "number");
 });
+
+test("fillSenderName puts the sender name in the signature, or removes the token", () => {
+  const { fillSenderName, findPlaceholders } = require("../utils/placeholders");
+  assert.equal(fillSenderName("Hi Asha,\n\nBest regards,\n[Your Name]", "Gurmeet Punia"), "Hi Asha,\n\nBest regards,\nGurmeet Punia");
+  assert.equal(fillSenderName("Thanks,\n{{sender_name}}", "Ravi"), "Thanks,\nRavi");
+  assert.equal(fillSenderName("Hi Asha,\n\nBest regards,\n[Your Name]", ""), "Hi Asha,\n\nBest regards,");
+  assert.equal(fillSenderName("Hi {{first_name}}, regards", "Ravi"), "Hi {{first_name}}, regards");
+  assert.deepEqual(findPlaceholders("Hi [Name], {{first_name}} at [Company]"), ["[Name]", "[Company]"]);
+});
+
+test("scoreDraftMail: an unresolved [Your Name] placeholder lowers the score", async () => {
+  const { scoreDraftMail } = await import("../../frontend/src/utils/scoreDraftMail.js");
+  const body = "Hi {{first_name}},\n\nWe help teams reduce hiring time by 40% with simple screening automation.\n\nWould you be open to a quick 15 minute chat this week?\n\nBest regards,\n";
+  const good = scoreDraftMail("Quick idea to cut hiring time", body + "Gurmeet Punia");
+  const bad = scoreDraftMail("Quick idea to cut hiring time", body + "[Your Name]");
+  assert.ok(good.score > bad.score);
+  assert.ok(bad.reasons.join(" ").includes("placeholder") || JSON.stringify(bad).includes("placeholder"));
+});
