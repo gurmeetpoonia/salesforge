@@ -31,6 +31,16 @@ export function scoreDraftMail(subject = "", body = "", options = {}) {
     warningReasons.push("Contains internal text (Copy/Test)");
   }
 
+  // Unresolved placeholders such as [Your Name] or [Company] would be sent to the lead as text.
+  // ({{first_name}}-style merge fields are fine, except sender ones.)
+  const hasPlaceholder =
+    /\[[A-Za-z][A-Za-z _'-]{1,30}\]/.test(combined) ||
+    /\{\{\s*(your[_ ]?name|sender[_ ]?name)\s*\}\}/i.test(combined);
+  if (hasPlaceholder) {
+    score -= 20;
+    warningReasons.push("Unresolved placeholder like [Your Name]");
+  }
+
   // 2. Generic / filler phrases penalty
   const genericPatterns = [
     /reaching out regarding/i,
