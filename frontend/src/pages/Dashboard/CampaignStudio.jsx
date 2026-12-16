@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { scoreDraftMail } from "../../utils/scoreDraftMail";
+import { cleanMailText } from "../../utils/mailText";
 
 const statuses = [
   "new",
@@ -336,6 +337,21 @@ export default function CampaignStudio({
     email: "alex@acmecorp.com",
   };
 
+  // Which saved draft has the best score (the more detailed tie-breaker decides equal scores).
+  const bestDraftIndex = useMemo(() => {
+    if (variants.length < 2) return -1;
+    let best = -1;
+    let bestKey = -Infinity;
+    variants.forEach((v, i) => {
+      const r = scoreDraftMail(v.subject, v.body);
+      if (r.tieBreaker > bestKey) {
+        bestKey = r.tieBreaker;
+        best = i;
+      }
+    });
+    return best;
+  }, [variants]);
+
   const chosenVariant = useMemo(
     () => variants.find((v) => v.id === selectedVariant) || variants[0] || null,
     [variants, selectedVariant],
@@ -418,8 +434,14 @@ export default function CampaignStudio({
       if (!Array.isArray(data?.variants) || !data.variants.length) {
         throw new Error("The AI service returned no email drafts.");
       }
-      setVariants(data.variants);
-      setSelectedVariant(data.variants[0]?.id ?? "");
+      // AI text can contain <br> or <p> tags. Show and score plain text only.
+      const cleanVariants = data.variants.map((v) => ({
+        ...v,
+        subject: cleanMailText(v.subject),
+        body: cleanMailText(v.body),
+      }));
+      setVariants(cleanVariants);
+      setSelectedVariant(cleanVariants[0]?.id ?? "");
       setUsedFallbackDrafts(false);
       toast.success("AI drafts generated. Review them before scheduling.");
     } catch (e) {
@@ -1194,6 +1216,7 @@ export default function CampaignStudio({
                                 Draft {index + 1}
                                 {usedFallbackDrafts ? " (Fallback)" : ""}
                                 {isSelected ? " · Selected" : ""}
+                                {index === bestDraftIndex ? " · Best score" : ""}
                               </span>
 
                               <div className="flex items-center gap-1.5">

@@ -1,5 +1,6 @@
 
 const axios = require("axios");
+const { cleanMailText } = require("../utils/mailText");
 const { GoogleGenAI } = require("@google/genai");
 
 const AI_URL = process.env.AI_URL;
@@ -234,8 +235,8 @@ Rules:
     }
 
     return {
-      subject: parsed.subject.trim(),
-      body: parsed.body.trim(),
+      subject: cleanMailText(parsed.subject),
+      body: cleanMailText(parsed.body),
     };
   } catch (error) {
     console.error("AI Campaign Personalization error:", error.message);
@@ -719,8 +720,8 @@ exports.generateCampaignDraftOptions = async ({ campaignName, prompt, tone, goal
     }
 
     const drafts = parsed.drafts.slice(0, 2).map((draft) => ({
-      subject: String(draft?.subject || "").trim(),
-      body: String(draft?.body || "").trim(),
+      subject: cleanMailText(draft?.subject),
+      body: cleanMailText(draft?.body),
     }));
 
     if (drafts.some((draft) => !draft.subject || !draft.body)) {

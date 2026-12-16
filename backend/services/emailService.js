@@ -19,6 +19,7 @@ const { trackLinks, addOpenPixel } = require("../utils/emailTracking");
  */
 
 const nodemailer = require("nodemailer");
+const { cleanMailText } = require("../utils/mailText");
 const { appendUnsubscribeFooter } = require("./suppressionService");
 const {
   personalizeCampaignEmail,
@@ -246,7 +247,7 @@ const escapeHtml = (value) => String(value)
   .replace(/"/g, "&quot;")
   .replace(/'/g, "&#39;");
 
-const rawHtml = escapeHtml(generated.body).replace(/\r?\n/g, "<br>");
+const rawHtml = escapeHtml(cleanMailText(generated.body)).replace(/\r?\n/g, "<br>");
 // Links in the body become signed click-tracking links (needs messageId from the caller).
 const trackedBody = messageId
   ? trackLinks(rawHtml, { messageId, to: recipientEmail })

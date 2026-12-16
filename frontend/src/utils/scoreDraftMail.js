@@ -1,6 +1,9 @@
+import { cleanMailText } from "./mailText.js";
+
 export function scoreDraftMail(subject = "", body = "", options = {}) {
-  const cleanSubject = String(subject ?? "").trim();
-  const cleanBody = String(body ?? "").trim();
+  // Markup like <br> must not count as words or change the score.
+  const cleanSubject = cleanMailText(subject);
+  const cleanBody = cleanMailText(body);
   const valueProp = String(options?.valueProposition ?? "").trim();
 
   if (!cleanSubject && !cleanBody) {
@@ -13,7 +16,7 @@ export function scoreDraftMail(subject = "", body = "", options = {}) {
     };
   }
 
-  let score = 25;
+  let score = 18;
   const positiveReasons = [];
   const warningReasons = [];
   const combined = `${cleanSubject} ${cleanBody}`;
@@ -142,16 +145,59 @@ export function scoreDraftMail(subject = "", body = "", options = {}) {
     warningReasons.push("Too many exclamation marks");
   }
 
+  // 9. Fine details. They separate two drafts that pass the same big checks, so scores rarely tie.
+  const sentences = cleanBody.split(/[.!?]+\s+|\n+/).filter((x) => x.trim().split(/\s+/).filter(Boolean).length > 1);
+  const avgSentence = sentences.length ? wordCount / sentences.length : 0;
+  if (avgSentence > 0 && avgSentence <= 16) {
+    score += 4;
+    positiveReasons.push("Short, easy sentences");
+  } else if (avgSentence > 0 && avgSentence <= 24) {
+    score += 2;
+  } else if (avgSentence > 24) {
+    warningReasons.push("Sentences are long");
+  }
+
+  const paragraphs = cleanBody.split(/\n\s*\n/).filter((x) => x.trim()).length;
+  if (paragraphs >= 3 && paragraphs <= 6) {
+    score += 3;
+    positiveReasons.push("Easy to scan");
+  } else if (paragraphs <= 1 && wordCount > 40) {
+    warningReasons.push("Break the text into short paragraphs");
+  }
+
+  if (/\b(best regards|kind regards|regards|thanks|thank you|sincerely|cheers|best)\b[\s,.!]*[\s\S]{0,60}$/i.test(cleanBody)) {
+    score += 2;
+  } else if (wordCount > 0) {
+    warningReasons.push("Add a closing line");
+  }
+
+  if (/\{\{\s*(company|companyName|company_name|name|firstName|first_name)\s*\}\}|\d/.test(cleanSubject)) {
+    score += 2;
+    positiveReasons.push("Specific subject");
+  }
+  if (/\?\s*$/.test(cleanSubject)) score += 1;
+  if (cleanSubject.length > 6 && cleanSubject === cleanSubject.toUpperCase() && /[A-Z]/.test(cleanSubject)) {
+    score -= 4;
+    warningReasons.push("Subject is all capitals");
+  }
+
+  if (wordCount >= 40 && wordCount <= 150) {
+    // The closer to about 80 words, the better (0 to 4 points).
+    score += Math.max(0, Math.round(4 * (1 - Math.abs(wordCount - 80) / 70)));
+  }
+
   // Cap score below 100 if value prop is missing or internal/generic warnings exist
   let maxAllowed = 100;
   if (!hasClearValueProp || matchedGeneric.length > 0) {
     maxAllowed = 89;
   }
+  // A capped draft keeps its order: a draft that is further from the cap stays lower.
+  const rawScore = Math.round(score);
   if (hasInternalText) {
     maxAllowed = 55;
   }
 
-  const finalScore = Math.max(0, Math.min(maxAllowed, Math.round(score)));
+  const finalScore = Math.max(0, Math.min(maxAllowed, rawScore));
   const label =
     finalScore >= 80 ? "Strong" : finalScore >= 60 ? "Good" : "Needs work";
 
@@ -164,5 +210,7 @@ export function scoreDraftMail(subject = "", body = "", options = {}) {
     mainReason,
     reasons: allReasons,
     hasInternalWarning: hasInternalText,
+    // Not shown. Used only to pick the better of two drafts that end up with the same score.
+    tieBreaker: rawScore + wordCount / 10000,
   };
 }
