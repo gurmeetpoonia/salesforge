@@ -14,6 +14,8 @@ const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
 const logger = require("../utils/logger");
 const inboxQuery = require("../services/inboxQuery");
+const { cleanMailText } = require("../utils/mailText");
+const { fillPlaceholders } = require("../utils/draftFill");
 const { pollOnce, getConfig } = require("../services/replyDetectionService");
 const { INTENTS, effectiveIntent, fallbackSuggestedReply } = require("../utils/replyIntent");
 
@@ -144,7 +146,7 @@ const buildItems = async (orgId, rows, { full = false, db = prisma } = {}) => {
       },
     }),
     campaignIds.length
-      ? db.workflow.findMany({ where: { orgId, id: { in: campaignIds } }, select: { id: true, name: true } })
+      ? db.workflow.findMany({ where: { orgId, id: { in: campaignIds } }, select: full ? { id: true, name: true, actions: true } : { id: true, name: true } })
       : [],
   ]);
 
@@ -156,6 +158,13 @@ const buildItems = async (orgId, rows, { full = false, db = prisma } = {}) => {
   const leadById = new Map(leads.map((l) => [l.id, l]));
   const leadByEmail = new Map(leads.map((l) => [String(l.email).toLowerCase(), l]));
   const campaignById = new Map(campaigns.map((c) => [c.id, c.name]));
+  const draftById = new Map(
+    campaigns.map((c) => {
+      const acts = Array.isArray(c.actions) ? c.actions : [];
+      const a = acts.find((x) => x && x.type === "SEND_EMAIL") || acts[0];
+      return [c.id, a && typeof a.body === "string" ? a.body : ""];
+    })
+  );
 
   return rows.map((row) => {
     const meta = asMeta(row.metadata);
@@ -165,7 +174,18 @@ const buildItems = async (orgId, rows, { full = false, db = prisma } = {}) => {
     const bounced = related.some((e) => e.type === "BOUNCED");
     const lead = leadById.get(meta.leadId) || leadByEmail.get(String(row.recipient).toLowerCase()) || null;
     const status = replies.length ? "replied" : bounced ? "bounced" : "waiting";
-    const body = meta.emailBody ? String(meta.emailBody) : "";
+    // Plain text for the page: stored drafts may still hold <br> / <p> tags.
+    let body = meta.emailBody ? cleanMailText(meta.emailBody) : "";
+    let bodySource = body ? "sent" : "none";
+    // Sent before the text was saved: show the campaign draft (placeholders filled from the lead).
+    if (!body && full && draftById.get(meta.campaignId)) {
+      body = fillPlaceholders(cleanMailText(draftById.get(meta.campaignId)), {
+        name: lead && lead.name,
+        company: lead && lead.companyName,
+        jobTitle: lead && lead.jobTitle,
+      });
+      bodySource = body ? "campaign_draft" : "none";
+    }
     const state = replyStateOf(replyEvents);
     const outgoing = Array.isArray(meta.outbound) ? meta.outbound.map(toOutgoing) : [];
     const leadName = lead ? lead.name : null;
@@ -182,6 +202,7 @@ const buildItems = async (orgId, rows, { full = false, db = prisma } = {}) => {
       step: Number.isInteger(meta.step) ? meta.step + 1 : null,
       subject: meta.emailSubject || row.subject || "(no subject)",
       hasBody: Boolean(body),
+      bodySource,
       body: full ? body : undefined,
       bodyPreview: preview(body),
       sentAt: row.createdAt,
