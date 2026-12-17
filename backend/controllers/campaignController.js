@@ -7,6 +7,7 @@ const { recordAudit } = require("../services/auditService");
 const { generateCampaignDraftOptions } = require("../services/aiEmailService");
 const { invalidateCache } = require("../utils/cache");
 const { personalizeCampaignEmail } = require("../services/aiEmailService");
+const { normalizeDestinationUrl, promptNeedsLink, sanitizeDraftLinks } = require("../utils/draftLinks");
 const {
   getMatchingCampaignLeads,
   getCampaignAudienceCount,
@@ -74,7 +75,9 @@ campaignName,
 tone = "professional",
 goal = "replies",
 valueProp = "",
-prompt = ""
+prompt = "",
+keywords = "",
+destinationUrl = ""
 } = req.body || {};
 
 if (!audience || typeof audience !== "object" || Array.isArray(audience))
@@ -87,6 +90,17 @@ if (typeof valueProp !== "string" || valueProp.length > 500)
 throw new AppError("Value proposition must be 500 characters or fewer.", 400);
 if (typeof prompt !== "string" || prompt.length > 1000)
 throw new AppError("Prompt must be 1000 characters or fewer.", 400);
+// Drafts are built only from what the owner typed, so keywords and a prompt are both required.
+if (typeof keywords !== "string" || keywords.trim().length < 3)
+throw new AppError("Enter campaign keywords before generating drafts.", 400);
+if (keywords.length > 300)
+throw new AppError("Keywords must be 300 characters or fewer.", 400);
+if (prompt.trim().length < 3)
+throw new AppError("Enter a campaign prompt before generating drafts.", 400);
+const { url: promoUrl, error: urlError } = normalizeDestinationUrl(destinationUrl);
+if (urlError) throw new AppError(urlError, 400);
+if (!promoUrl && promptNeedsLink(prompt, keywords, valueProp))
+throw new AppError("Your prompt asks for a link. Add the Destination URL, or remove the link request.", 400);
 
 const matches = await getMatchingCampaignLeads(audience, req.orgId);
 const lead = matches[0] || {};
@@ -94,6 +108,14 @@ const campaign = String(campaignName || "Sales outreach").trim().slice(0, 120);
 const audienceType = audience.type || "all";
 const audienceLabel = audience.label || campaign;
 const offer = valueProp.trim() || prompt.trim();
+const ownerContext = [
+  "Campaign keywords: " + keywords.trim(),
+  "Campaign prompt: " + prompt.trim(),
+  valueProp.trim() ? "Value proposition: " + valueProp.trim() : "",
+  promoUrl
+    ? "Destination URL (the ONLY link allowed): " + promoUrl + ". Mention it once, naturally, with a short call to action, and copy it exactly as written, character for character, as plain text."
+    : "No link was supplied: do not include any URL or link in the email."
+].filter(Boolean);
 const cta = {
 replies: "Would you be open to a brief conversation?",
 meetings: "Would you be available for a short meeting?",
@@ -125,7 +147,7 @@ for (let i = 0; i < directions.length; i++) {
       "Draft only. Do not send this email.",
       "Tone: " + tone,
       "Goal: " + goal,
-      offer ? "Owner-provided context: " + offer : "Do not invent a value proposition.",
+      ...ownerContext,
       directions[i]
     ].join("\n"),
     audienceLabel,
@@ -133,7 +155,7 @@ for (let i = 0; i < directions.length; i++) {
     audienceContext: audience,
     stepNumber: 1
   });
-  drafts.push({ id: i + 1, subject: generated.subject, body: generated.body });
+  drafts.push({ id: i + 1, subject: generated.subject, body: sanitizeDraftLinks(generated.body, promoUrl ? [promoUrl] : []) });
 }
 variants = drafts;
 
@@ -151,12 +173,12 @@ variants = [
   {
     id: 1,
     subject: campaign + ": a possible next step",
-    body: [greeting, "", "I'm reaching out regarding " + campaign + context + ".", detail, "", cta, "", "Best regards"].join("\n")
+    body: sanitizeDraftLinks([greeting, "", "I'm reaching out regarding " + campaign + context + ".", detail, "", cta, "", "Best regards"].join("\n"), promoUrl ? [promoUrl] : [])
   },
   {
     id: 2,
     subject: "A brief question about " + campaign,
-    body: [greeting, "", "I wanted to briefly connect about " + campaign + context + ".", offer ? "In particular, " + offer : "If relevant to your priorities, I can share a concise overview.", "", cta, "", "Best regards"].join("\n")
+    body: sanitizeDraftLinks([greeting, "", "I wanted to briefly connect about " + campaign + context + ".", offer ? "In particular, " + offer : "If relevant to your priorities, I can share a concise overview.", "", cta, "", "Best regards"].join("\n"), promoUrl ? [promoUrl] : [])
   }
 ];
 

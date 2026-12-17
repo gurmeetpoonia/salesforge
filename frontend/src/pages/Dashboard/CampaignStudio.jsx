@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { scoreDraftMail } from "../../utils/scoreDraftMail";
 import { cleanMailText } from "../../utils/mailText";
+import { normalizeDestinationUrl, promptNeedsLink, splitTextWithLinks } from "../../utils/draftLinks";
 
 const statuses = [
   "new",
@@ -61,6 +62,25 @@ const parseAudience = (raw) => {
   }
   return raw;
 };
+
+// Shows a draft as text where every http(s) link is a real clickable link (opens in a new tab).
+const LinkedText = ({ text }) =>
+  splitTextWithLinks(text).map((part, i) =>
+    part.type === "link" ? (
+      <a
+        key={i}
+        href={part.value}
+        target="_blank"
+        rel="noopener noreferrer nofollow"
+        onClick={(e) => e.stopPropagation()}
+        className="break-all font-medium text-teal-600 underline underline-offset-2 hover:text-teal-500 dark:text-teal-300"
+      >
+        {part.value}
+      </a>
+    ) : (
+      <React.Fragment key={i}>{part.value}</React.Fragment>
+    ),
+  );
 
 const renderTemplateWithLead = (text, lead) => {
   if (!text) return "";
@@ -150,6 +170,8 @@ export default function CampaignStudio({
   const [goal, setGoal] = useState("replies");
   const [valueProp, setValueProp] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [keywords, setKeywords] = useState("");
+  const [destinationUrl, setDestinationUrl] = useState("");
   const [variants, setVariants] = useState(() => initSteps);
   const [selectedVariant, setSelectedVariant] = useState(
     () => initSteps[0]?.id ?? "",
@@ -415,7 +437,19 @@ export default function CampaignStudio({
     }
   };
 
+  // Drafts are written only from what the owner typed: keywords and a prompt are both required.
+  const draftInputIssue = useMemo(() => {
+    if (keywords.trim().length < 3) return "Add campaign keywords.";
+    if (prompt.trim().length < 3) return "Add a campaign prompt.";
+    const { url, error } = normalizeDestinationUrl(destinationUrl);
+    if (error) return error;
+    if (!url && promptNeedsLink(prompt, keywords, valueProp))
+      return "Your prompt asks for a link. Add the Destination URL, or remove the link request.";
+    return "";
+  }, [keywords, prompt, valueProp, destinationUrl]);
+
   const generateCopy = async () => {
+    if (draftInputIssue) return toast.error(draftInputIssue);
     if (count === null || count === 0)
       return toast.error(
         "Preview a non-empty audience before generating drafts.",
@@ -429,6 +463,8 @@ export default function CampaignStudio({
         goal,
         valueProp: valueProp.trim(),
         prompt: prompt.trim(),
+        keywords: keywords.trim(),
+        destinationUrl: normalizeDestinationUrl(destinationUrl).url,
       });
       const data = result?.data ?? result;
       if (!Array.isArray(data?.variants) || !data.variants.length) {
@@ -446,6 +482,7 @@ export default function CampaignStudio({
       toast.success("AI drafts generated. Review them before scheduling.");
     } catch (e) {
       console.warn("AI generation delayed or timed out:", e);
+      const promoLink = normalizeDestinationUrl(destinationUrl).url;
       const fallbackDrafts = [
         {
           id: "draft-1",
@@ -453,7 +490,7 @@ export default function CampaignStudio({
           body: `Hi {{first_name}},\n\nI was reviewing your company profile at {{company_name}} and wanted to connect.\n\n${
             valueProp.trim() ||
             "We provide high-impact automation tools to help teams scale outreach efficiently."
-          }\n\nWould you be open to a quick 10-minute introduction this week?\n\nBest regards,\nSalesForge Team`,
+          }${promoLink ? `\n\nMore details: ${promoLink}` : ""}\n\nWould you be open to a quick 10-minute introduction this week?\n\nBest regards,\nSalesForge Team`,
         },
         {
           id: "draft-2",
@@ -461,7 +498,7 @@ export default function CampaignStudio({
           body: `Hello {{first_name}},\n\nReaching out to see if you have explored ways to automate your outreach workflow.\n\n${
             prompt.trim() ||
             "Our platform helps accelerate growth with smart personalized tools."
-          }\n\nLet me know if you would be open to a brief conversation.\n\nThanks,\nSalesForge Team`,
+          }${promoLink ? `\n\nMore details: ${promoLink}` : ""}\n\nLet me know if you would be open to a brief conversation.\n\nThanks,\nSalesForge Team`,
         },
       ];
       setVariants(fallbackDrafts);
@@ -567,6 +604,7 @@ export default function CampaignStudio({
           valueProp.trim()
             ? "Value proposition: " + valueProp.trim() + "."
             : "",
+          keywords.trim() ? "Campaign keywords: " + keywords.trim() + "." : "",
           prompt.trim()
             ? "Campaign owner direction: " + prompt.trim() + "."
             : "",
@@ -1080,15 +1118,43 @@ export default function CampaignStudio({
                   Set the direction only. Gemini generates draft variants that
                   you can preview with real lead values and customize.
                 </p>
-                <div className="max-w-2xl">
-                  <label className={labelClass}>Prompt or keywords</label>
-                  <input
-                    className={`${inputClass} mt-1`}
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    maxLength={1000}
-                    placeholder="e.g. introduce our CRM, highlight time savings, ask for a short meeting"
-                  />
+                <div className="grid max-w-3xl gap-4">
+                  <div>
+                    <label className={labelClass}>Campaign keywords *</label>
+                    <input
+                      className={`${inputClass} mt-1`}
+                      value={keywords}
+                      onChange={(e) => setKeywords(e.target.value)}
+                      maxLength={300}
+                      placeholder="e.g. CRM, lead management, 50% launch offer"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Campaign prompt *</label>
+                    <textarea
+                      className={`${inputClass} mt-1 min-h-[72px]`}
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      maxLength={1000}
+                      placeholder="e.g. introduce our CRM, highlight time savings, ask for a short meeting"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>
+                      Destination URL / promotional link (optional)
+                    </label>
+                    <input
+                      className={`${inputClass} mt-1`}
+                      value={destinationUrl}
+                      onChange={(e) => setDestinationUrl(e.target.value)}
+                      maxLength={2000}
+                      inputMode="url"
+                      placeholder="https://example.com/launch"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      Added to the email exactly as you type it. Needed when your prompt asks for a link, a registration page or a collaboration page.
+                    </p>
+                  </div>
                 </div>
                 <div className="grid gap-4 md:grid-cols-3">
                   <div>
@@ -1160,11 +1226,20 @@ export default function CampaignStudio({
                           )}
                         </button>
                       )}
-                      <UptoButton onClick={generateCopy} disabled={copyBusy}>
+                      <UptoButton
+                        onClick={generateCopy}
+                        disabled={copyBusy || Boolean(draftInputIssue)}
+                        title={draftInputIssue || undefined}
+                      >
                         {copyBusy ? "Generating…" : "Generate drafts"}
                       </UptoButton>
                     </div>
                   </div>
+                  {draftInputIssue && (
+                    <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                      {draftInputIssue}
+                    </p>
+                  )}
 
                   {usedFallbackDrafts && variants.length > 0 && (
                     <div className="rounded-xl border border-amber-300/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-800 backdrop-blur-md dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300">
@@ -1294,7 +1369,7 @@ export default function CampaignStudio({
                                   {renderedSubject}
                                 </p>
                                 <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                                  {renderedBody}
+                                  <LinkedText text={renderedBody} />
                                 </p>
                               </div>
                             )}
@@ -1414,7 +1489,7 @@ export default function CampaignStudio({
                       )}
                     </p>
                     <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                      {renderTemplateWithLead(chosenVariant.body, previewLead)}
+                      <LinkedText text={renderTemplateWithLead(chosenVariant.body, previewLead)} />
                     </p>
                   </div>
                 )}

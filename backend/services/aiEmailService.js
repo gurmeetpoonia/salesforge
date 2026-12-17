@@ -213,6 +213,7 @@ Rules:
 - Use proper formatting: short paragraphs separated by a blank line, a closing line, then the signature.
 - Sign the email with the sender name above. If it says "not available", end with the closing line only. NEVER write placeholders such as [Your Name], [Name], [Company] or {{name}}.
 - Include a clear but non-pushy call to action.
+- Links: if the approved draft contains a URL, keep it in the email exactly as written (same characters, plain text, no shortening, no markdown). Never invent, change or add any other URL. If the approved draft has no URL, include no URL.
 - Return ONLY valid JSON with exactly two string fields: "subject" and "body".
 - Do not include markdown fences or explanations.
 - The body should be ready to send as HTML-safe plain email text.`;

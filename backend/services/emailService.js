@@ -21,6 +21,7 @@ const { trackLinks, addOpenPixel } = require("../utils/emailTracking");
 const nodemailer = require("nodemailer");
 const { cleanMailText } = require("../utils/mailText");
 const { fillSenderName } = require("../utils/placeholders");
+const { extractUrls, sanitizeDraftLinks, linkifyEscapedHtml } = require("../utils/draftLinks");
 const { appendUnsubscribeFooter } = require("./suppressionService");
 const {
   personalizeCampaignEmail,
@@ -255,6 +256,14 @@ if (!generated?.subject || !generated?.body) {
   console.log("[EmailService] Using fallback email template for campaign preview/send.");
 }
 
+// Only links the campaign owner wrote (in the approved draft or the campaign description) may appear.
+// Links from the approved draft must stay in the email, exactly as written.
+{
+  const draftUrls = extractUrls(selectedDraft?.body);
+  const allowedUrls = [...new Set([...draftUrls, ...extractUrls(campaign?.description)])];
+  generated.body = sanitizeDraftLinks(generated.body, allowedUrls, { required: draftUrls });
+}
+
 const escapeHtml = (value) => String(value)
   .replace(/&/g, "&amp;")
   .replace(/</g, "&lt;")
@@ -266,7 +275,7 @@ const rawHtml = escapeHtml(cleanMailText(generated.body)).replace(/\r?\n/g, "<br
 // Links in the body become signed click-tracking links (needs messageId from the caller).
 const trackedBody = messageId
   ? trackLinks(rawHtml, { messageId, to: recipientEmail })
-  : rawHtml;
+  : linkifyEscapedHtml(rawHtml);
 const footerHtml = appendUnsubscribeFooter(trackedBody, {
   orgId: enrollment?.sequence?.orgId || campaign?.orgId || lead?.orgId || null,
   email: recipientEmail,
