@@ -714,7 +714,7 @@ exports.generateCampaignDraftOptions = async ({ campaignName, prompt, draftBrief
   Value proposition: ${valueProposition || "Not specified"}
   Representative lead context (use only facts supplied; do not invent): name=${safeLead.name || "unknown"}, company=${safeLead.companyName || safeLead.company || "unknown"}, job title=${safeLead.jobTitle || "unknown"}, industry=${safeLead.industry || "unknown"}, location=${safeLead.location || "unknown"}.
   Sender (signs the email): ${senderName || "not available"}.
-  Formatting: start with a greeting, use short paragraphs separated by a blank line, then a closing line and the signature. Sign with the sender name; if it is not available, end with the closing line only. Never write [Your Name], [Name] or similar placeholders.
+  Formatting: start with a greeting using the lead's real name (if the name is unknown, use "Hello,"), use short paragraphs separated by a blank line, then a closing line and the signature. Sign with the sender name; if it is not available, end with the closing line only. Never write [Your Name], [Name] or similar placeholders.
   Return ONLY JSON: {"drafts":[{"subject":"...","body":"..."},{"subject":"...","body":"..."}]}.
   Both drafts must have different angles, a clear but non-pushy CTA, and plain text bodies. Do not include markdown fences, placeholders, or unsupported claims.
   ${PLAIN_TEXT_RULE}
