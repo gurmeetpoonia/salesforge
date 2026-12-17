@@ -121,7 +121,7 @@ export default function CampaignStudio({
       .map((s, idx) => ({
         id: `cloned-${idx + 1}`,
         subject: s.subject || "",
-        body: s.body || "",
+        body: cleanMailText(s.body),
       }));
   }, [initialData]);
 
@@ -501,7 +501,13 @@ export default function CampaignStudio({
           }${promoLink ? `\n\nMore details: ${promoLink}` : ""}\n\nLet me know if you would be open to a brief conversation.\n\nThanks,\nSalesForge Team`,
         },
       ];
-      setVariants(fallbackDrafts);
+      setVariants(
+        fallbackDrafts.map((v) => ({
+          ...v,
+          subject: cleanMailText(v.subject),
+          body: cleanMailText(v.body),
+        }))
+      );
       setSelectedVariant(fallbackDrafts[0].id);
       setUsedFallbackDrafts(true);
       toast.warning(
@@ -526,7 +532,11 @@ export default function CampaignStudio({
       prev.map((v, i) => {
         const currentId = v.id ?? i;
         if (currentId === targetId) {
-          return { ...v, subject: editSubject, body: editBody };
+          return {
+            ...v,
+            subject: cleanMailText(editSubject),
+            body: cleanMailText(editBody),
+          };
         }
         return v;
       }),
@@ -623,7 +633,7 @@ export default function CampaignStudio({
             day: 0,
             time: new Date(schedule).toTimeString().slice(0, 5),
             subject: chosenVariant?.subject,
-            body: chosenVariant?.body,
+            body: cleanMailText(chosenVariant?.body),
           },
         ],
       });

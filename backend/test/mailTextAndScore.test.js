@@ -15,11 +15,17 @@ test("cleanMailText keeps merge fields and plain comparisons", () => {
 });
 
 // The score function lives in the frontend (ES module); load it from here.
-test("scoreDraftMail: <br> does not change the score and two different drafts get different scores", async () => {
+test("scoreDraftMail: HTML tags lower the score and different drafts get different scores", async () => {
   const { scoreDraftMail } = await import("../../frontend/src/utils/scoreDraftMail.js");
   const plain = "Hi {{first_name}},\n\nWe help teams grow pipeline and boost meetings with simple automation for outreach today.\n\nWould you be open to a quick chat?\n\nBest regards,\nTeam";
   const withBr = plain.replace(/\n/g, "<br>");
-  assert.equal(scoreDraftMail("Same subject for both", plain).score, scoreDraftMail("Same subject for both", withBr).score);
+  const clean = scoreDraftMail("Same subject for both", plain);
+  const dirty = scoreDraftMail("Same subject for both", withBr);
+
+  assert.equal(dirty.score, clean.score - 10);
+  assert.ok(dirty.reasons.includes("Contains HTML tags"));
+  assert.ok(clean.tieBreaker > dirty.tieBreaker);
+  assert.ok(!clean.reasons.includes("Contains HTML tags"));
 
   const a = scoreDraftMail("Quick idea to cut hiring time at {{company_name}}", "Hi {{first_name}},\n\nWe help teams like {{company_name}} reduce hiring time by 40%. Our platform automates screening and saves your recruiters hours every week.\n\nWould you be open to a quick 15 minute chat this week?\n\nBest regards,\nSalesForge Team");
   const b = scoreDraftMail("Hiring support for your team", "Hi {{first_name}},<br><br>I was reviewing your company profile and wanted to connect. We offer relevant information that may be useful to your team.<br>Let me know if you are interested.<br><br>Thanks");
@@ -47,4 +53,33 @@ test("scoreDraftMail: an unresolved [Your Name] placeholder lowers the score", a
   const bad = scoreDraftMail("Quick idea to cut hiring time", body + "[Your Name]");
   assert.ok(good.score > bad.score);
   assert.ok(bad.reasons.join(" ").includes("placeholder") || JSON.stringify(bad).includes("placeholder"));
+});
+test("scoreDraftMail: placeholder words cannot offset the penalty", async () => {
+  const { scoreDraftMail } = await import(
+    "../../frontend/src/utils/scoreDraftMail.js"
+  );
+
+  const subject = "Recruitment Outreach: a possible next step";
+  const body =
+    "Hi {{first_name}},\n\n" +
+    "We help teams reduce hiring time and improve recruitment efficiency.\n\n" +
+    "Would you be open to a brief conversation?\n\n" +
+    "Best regards";
+
+  const clean = scoreDraftMail(subject, body);
+  const dirty = scoreDraftMail(subject, body + "\n[Your Name]");
+  const withHtml = scoreDraftMail(
+    subject,
+    (body + "\n[Your Name]").replace(/\n/g, "<br>")
+  );
+
+  assert.equal(dirty.score, clean.score - 20);
+  assert.equal(withHtml.score, clean.score - 30);
+  assert.ok(clean.tieBreaker > dirty.tieBreaker);
+  assert.ok(dirty.reasons.includes(
+    "Unresolved placeholder like [Your Name]"
+  ));
+  assert.ok(!clean.reasons.some(
+    (reason) => /placeholder/i.test(reason)
+  ));
 });

@@ -1,9 +1,31 @@
 import { cleanMailText } from "./mailText.js";
 
 export function scoreDraftMail(subject = "", body = "", options = {}) {
-  // Markup like <br> must not count as words or change the score.
-  const cleanSubject = cleanMailText(subject);
-  const cleanBody = cleanMailText(body);
+  // Detect HTML before cleanup so markup cannot escape the penalty.
+  const hasHtmlTags = /<\/?[a-z][a-z0-9:-]*\b[^<>]*>/i.test(
+    `${subject} ${body}`
+  );
+
+  const normalizedSubject = cleanMailText(subject);
+  const normalizedBody = cleanMailText(body);
+
+  const unresolvedPlaceholder =
+    /\[[A-Za-z][A-Za-z _'-]{1,30}\]|\{\{\s*(your[_ ]?name|sender[_ ]?name)\s*\}\}/gi;
+
+  const hasPlaceholder = Boolean(
+    normalizedSubject.match(unresolvedPlaceholder) ||
+    normalizedBody.match(unresolvedPlaceholder)
+  );
+
+const stripPlaceholders = (text) =>
+  text
+    .replace(unresolvedPlaceholder, " ")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+const cleanSubject = stripPlaceholders(normalizedSubject);
+const cleanBody = stripPlaceholders(normalizedBody);
   const valueProp = String(options?.valueProposition ?? "").trim();
 
   if (!cleanSubject && !cleanBody) {
@@ -11,8 +33,15 @@ export function scoreDraftMail(subject = "", body = "", options = {}) {
       score: 0,
       label: "Empty",
       mainReason: "Empty draft",
-      reasons: ["Subject and body are empty"],
-      hasInternalWarning: false,
+        reasons: [
+    "Subject and body are empty",
+    ...(hasPlaceholder
+      ? ["Unresolved placeholder like [Your Name]"]
+      : []),
+    ...(hasHtmlTags ? ["Contains HTML tags"] : []),
+  ],
+hasInternalWarning: false,
+tieBreaker: 0,
     };
   }
 
@@ -33,11 +62,7 @@ export function scoreDraftMail(subject = "", body = "", options = {}) {
 
   // Unresolved placeholders such as [Your Name] or [Company] would be sent to the lead as text.
   // ({{first_name}}-style merge fields are fine, except sender ones.)
-  const hasPlaceholder =
-    /\[[A-Za-z][A-Za-z _'-]{1,30}\]/.test(combined) ||
-    /\{\{\s*(your[_ ]?name|sender[_ ]?name)\s*\}\}/i.test(combined);
   if (hasPlaceholder) {
-    score -= 20;
     warningReasons.push("Unresolved placeholder like [Your Name]");
   }
 
@@ -207,7 +232,16 @@ export function scoreDraftMail(subject = "", body = "", options = {}) {
     maxAllowed = 55;
   }
 
-  const finalScore = Math.max(0, Math.min(maxAllowed, rawScore));
+  if (hasHtmlTags) {
+    warningReasons.unshift("Contains HTML tags");
+  }
+
+  const finalScore = Math.max(
+    0,
+    Math.min(maxAllowed, rawScore) -
+      (hasHtmlTags ? 10 : 0) -
+      (hasPlaceholder ? 20 : 0)
+  );
   const label =
     finalScore >= 80 ? "Strong" : finalScore >= 60 ? "Good" : "Needs work";
 
@@ -221,6 +255,9 @@ export function scoreDraftMail(subject = "", body = "", options = {}) {
     reasons: allReasons,
     hasInternalWarning: hasInternalText,
     // Not shown. Used only to pick the better of two drafts that end up with the same score.
-    tieBreaker: rawScore + wordCount / 10000,
+    tieBreaker:
+      finalScore +
+      Math.max(-1000, Math.min(1000, rawScore)) / 10000 +
+      Math.min(wordCount, 9999) / 100000000,
   };
 }
