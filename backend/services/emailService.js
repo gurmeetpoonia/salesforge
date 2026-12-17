@@ -271,7 +271,13 @@ const escapeHtml = (value) => String(value)
   .replace(/"/g, "&quot;")
   .replace(/'/g, "&#39;");
 
-const rawHtml = escapeHtml(cleanMailText(generated.body)).replace(/\r?\n/g, "<br>");
+// Clean once, so the HTML part, the plain-text part and the copy saved for the Inbox are identical.
+generated = { ...generated, body: cleanMailText(generated.body) };
+if (!generated.body) {
+  throw new Error("Campaign email body is empty after cleanup");
+}
+
+const rawHtml = escapeHtml(generated.body).replace(/\r?\n/g, "<br>");
 // Links in the body become signed click-tracking links (needs messageId from the caller).
 const trackedBody = messageId
   ? trackLinks(rawHtml, { messageId, to: recipientEmail })

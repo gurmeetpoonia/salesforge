@@ -121,8 +121,8 @@ export default function CampaignStudio({
       .filter((s) => s?.subject || s?.body)
       .map((s, idx) => ({
         id: `cloned-${idx + 1}`,
-        subject: s.subject || "",
-        body: s.body || "",
+        subject: cleanMailText(s.subject),
+        body: cleanMailText(s.body),
       }));
   }, [initialData]);
 
@@ -367,7 +367,13 @@ export default function CampaignStudio({
     [valueProp, draftBrief, keywords],
   );
   // Every draft scored (brutally). Equal scores are ordered by the finer tie-breaker.
-  const rankedDrafts = useMemo(() => rankDrafts(variants, scoreOptions), [variants, scoreOptions]);
+  // The draft being edited is scored with its live text, so "Best score" moves while you type.
+  const rankedDrafts = useMemo(() => {
+    const live = variants.map((v, i) =>
+      editingDraftId !== null && (v.id ?? i) === editingDraftId ? { ...v, subject: editSubject, body: editBody } : v,
+    );
+    return rankDrafts(live, scoreOptions);
+  }, [variants, scoreOptions, editingDraftId, editSubject, editBody]);
   const bestDraftIndex = useMemo(() => rankedDrafts.findIndex((r) => r.isBest), [rankedDrafts]);
 
   const chosenVariant = useMemo(
@@ -500,7 +506,13 @@ export default function CampaignStudio({
           }${promoLink ? `\n\nMore details: ${promoLink}` : ""}\n\nLet me know if you would be open to a brief conversation.\n\nThanks,\nSalesForge Team`,
         },
       ];
-      setVariants(fallbackDrafts);
+      setVariants(
+        fallbackDrafts.map((v) => ({
+          ...v,
+          subject: cleanMailText(v.subject),
+          body: cleanMailText(v.body),
+        })),
+      );
       setSelectedVariant(fallbackDrafts[0].id);
       setUsedFallbackDrafts(true);
       toast.warning(
@@ -621,7 +633,7 @@ export default function CampaignStudio({
           {
             type: "SEND_EMAIL",
             subject: chosenVariant?.subject,
-            body: chosenVariant?.body,
+            body: cleanMailText(chosenVariant?.body),
           },
         ],
         steps: [
@@ -629,7 +641,7 @@ export default function CampaignStudio({
             day: 0,
             time: new Date(schedule).toTimeString().slice(0, 5),
             subject: chosenVariant?.subject,
-            body: chosenVariant?.body,
+            body: cleanMailText(chosenVariant?.body),
           },
         ],
       });
