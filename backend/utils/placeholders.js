@@ -26,4 +26,23 @@ const findPlaceholders = (text) => {
   return [...found];
 };
 
-module.exports = { fillSenderName, findPlaceholders };
+// Fills the lead placeholders used in approved drafts ({{first_name}}, {{company_name}}, ...).
+const fillLeadPlaceholders = (text, lead = {}) => {
+  const fullName = String(lead?.name || "").trim();
+  const parts = fullName.split(/\s+/).filter(Boolean);
+  const first = parts[0] || "there";
+  const last = parts.slice(1).join(" ");
+  const company = String(lead?.companyName || lead?.company || "your company").trim();
+  return String(text || "")
+    .replace(/\{\{\s*first_name\s*\}\}/gi, first)
+    .replace(/\{\{\s*last_name\s*\}\}/gi, last)
+    .replace(/\{\{\s*(full_name|name)\s*\}\}/gi, fullName || first)
+    .replace(/\{\{\s*(company_name|company)\s*\}\}/gi, company)
+    .replace(/\{\{\s*email\s*\}\}/gi, String(lead?.email || ""));
+};
+
+// Drops a closing line that the AI wrote twice in a row ("Best regards," / "Best regards,").
+const dedupeClosing = (text) =>
+  String(text || "").replace(/^((?:best regards|regards|thanks|thank you|sincerely|warm regards)[,!]?)[ \t]*(\r?\n)(?:[ \t]*\r?\n)*\1[ \t]*$/gim, "$1");
+
+module.exports = { fillSenderName, findPlaceholders, fillLeadPlaceholders, dedupeClosing };

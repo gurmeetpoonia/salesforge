@@ -20,7 +20,7 @@ const { trackLinks, addOpenPixel } = require("../utils/emailTracking");
 
 const nodemailer = require("nodemailer");
 const { cleanMailText } = require("../utils/mailText");
-const { fillSenderName } = require("../utils/placeholders");
+const { fillSenderName, fillLeadPlaceholders, dedupeClosing } = require("../utils/placeholders");
 const { extractUrls, sanitizeDraftLinks, linkifyEscapedHtml } = require("../utils/draftLinks");
 const { appendUnsubscribeFooter } = require("./suppressionService");
 const {
@@ -214,7 +214,19 @@ if (!senderName) senderName = String(process.env.EMAIL_SENDER_NAME || "").trim()
 
 let generated;
 
+// The owner approved this exact draft in Campaign Studio, so it is what gets sent (lead name/company and
+// the sender name are filled in). Nothing is rewritten, so wording and links stay the same for every lead.
+// Set personalizeWithAI: true on the campaign's SEND_EMAIL action to let Gemini rewrite it per lead instead.
+const sendAsApproved = Boolean(selectedDraft) && approvedAction?.personalizeWithAI !== true;
+if (sendAsApproved) {
+  generated = {
+    subject: fillLeadPlaceholders(selectedDraft.subject, lead),
+    body: dedupeClosing(fillSenderName(fillLeadPlaceholders(selectedDraft.body, lead), senderName)),
+  };
+}
+
 try {
+  if (sendAsApproved) throw new Error("approved draft is sent as written");
   generated = await personalizeCampaignEmail({
     senderName,
     name: lead.name,
@@ -233,7 +245,7 @@ try {
     stepNumber: (enrollment.currentStep || 0) + 1,
   });
 } catch (aiError) {
-  console.warn(
+  if (!sendAsApproved) console.warn(
     "[EmailService] AI unavailable; using local template:",
     aiError.message || aiError
   );
