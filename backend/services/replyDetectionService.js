@@ -413,8 +413,32 @@ const pollOnce = async ({ prisma, ImapFlow, config = getConfig() }) => {
   return stats;
 };
 
+// Shared sync & verify lock/status across background polling, /api/inbox/sync, and /api/inbox/status.
+let timer = null;
+const syncState = {
+  busy: false,
+  lastSyncAt: 0,
+  lastSuccessAt: 0,
+  lastError: null,
+  lastStats: null,
+  verifying: false,
+  lastVerifyAt: 0,
+  lastVerifyResult: null,
+};
+
+const resetSyncState = () => {
+  syncState.busy = false;
+  syncState.lastSyncAt = 0;
+  syncState.lastSuccessAt = 0;
+  syncState.lastError = null;
+  syncState.lastStats = null;
+  syncState.verifying = false;
+  syncState.lastVerifyAt = 0;
+  syncState.lastVerifyResult = null;
+};
+
 // Tests live IMAP authentication & INBOX read access without mutating the database.
-const verifyConnection = async ({ ImapFlow, config = getConfig() } = {}) => {
+const verifyConnection = async ({ ImapFlow, config = getConfig(), cooldownMs = 0 } = {}) => {
   if (config.disabled) {
     return { connected: false, error: "Reply detection is turned off (REPLY_DETECTION=off)." };
   }
@@ -424,6 +448,15 @@ const verifyConnection = async ({ ImapFlow, config = getConfig() } = {}) => {
       error: "Mailbox not connected. Set SMTP_USER and SMTP_PASS (or IMAP_USER and IMAP_PASS) in backend/.env.",
     };
   }
+  if (cooldownMs > 0 && syncState.verifying) {
+    return { ...(syncState.lastVerifyResult || { connected: false }), alreadyRunning: true };
+  }
+  if (cooldownMs > 0 && syncState.lastVerifyAt > 0 && Date.now() - syncState.lastVerifyAt < cooldownMs) {
+    return { ...(syncState.lastVerifyResult || { connected: false }), cached: true, tooSoon: true };
+  }
+
+  syncState.verifying = true;
+  syncState.lastVerifyAt = Date.now();
   const client = createImapClient(ImapFlow, config);
   try {
     await client.connect();
@@ -432,7 +465,7 @@ const verifyConnection = async ({ ImapFlow, config = getConfig() } = {}) => {
     const exists = client.mailbox && typeof client.mailbox.exists === "number" ? client.mailbox.exists : null;
     lock.release();
     await client.logout().catch(() => {});
-    return {
+    const result = {
       connected: true,
       host: config.host,
       port: config.port,
@@ -440,49 +473,41 @@ const verifyConnection = async ({ ImapFlow, config = getConfig() } = {}) => {
       user: config.user,
       messages: exists,
     };
+    syncState.lastVerifyResult = result;
+    return result;
   } catch (err) {
     await client.logout().catch(() => {});
-    return {
+    const result = {
       connected: false,
       host: config.host,
       port: config.port,
       user: config.user,
       error: err.message || "IMAP connection failed",
     };
+    syncState.lastVerifyResult = result;
+    return result;
+  } finally {
+    syncState.lastVerifyAt = Date.now();
+    syncState.verifying = false;
   }
 };
 
-// Shared sync lock & status across background polling and POST /api/inbox/sync.
-let timer = null;
-const syncState = {
-  busy: false,
-  lastSyncAt: 0,
-  lastSuccessAt: 0,
-  lastError: null,
-  lastStats: null,
+const getStatus = (config = getConfig(), { includeUser = false } = {}) => {
+  const status = {
+    enabled: !config.disabled && Boolean(config.user && config.pass),
+    disabled: config.disabled,
+    host: config.host,
+    port: config.port,
+    mailbox: config.mailbox || "INBOX",
+    syncing: syncState.busy,
+    lastSyncAt: syncState.lastSyncAt ? new Date(syncState.lastSyncAt).toISOString() : null,
+    lastSuccessAt: syncState.lastSuccessAt ? new Date(syncState.lastSuccessAt).toISOString() : null,
+    lastError: syncState.lastError,
+    lastStats: syncState.lastStats,
+  };
+  if (includeUser) status.user = config.user || null;
+  return status;
 };
-
-const resetSyncState = () => {
-  syncState.busy = false;
-  syncState.lastSyncAt = 0;
-  syncState.lastSuccessAt = 0;
-  syncState.lastError = null;
-  syncState.lastStats = null;
-};
-
-const getStatus = (config = getConfig()) => ({
-  enabled: !config.disabled && Boolean(config.user && config.pass),
-  disabled: config.disabled,
-  host: config.host,
-  port: config.port,
-  mailbox: config.mailbox || "INBOX",
-  user: config.user || null,
-  syncing: syncState.busy,
-  lastSyncAt: syncState.lastSyncAt ? new Date(syncState.lastSyncAt).toISOString() : null,
-  lastSuccessAt: syncState.lastSuccessAt ? new Date(syncState.lastSuccessAt).toISOString() : null,
-  lastError: syncState.lastError,
-  lastStats: syncState.lastStats,
-});
 
 const syncNow = async ({ prisma, ImapFlow, config = getConfig(), cooldownMs = 0 } = {}) => {
   if (config.disabled) {
@@ -498,7 +523,8 @@ const syncNow = async ({ prisma, ImapFlow, config = getConfig(), cooldownMs = 0 
   if (syncState.busy) {
     return { ok: true, alreadyRunning: true, scanned: 0, recorded: 0 };
   }
-  if (cooldownMs > 0 && syncState.lastSuccessAt > 0 && Date.now() - syncState.lastSuccessAt < cooldownMs) {
+  // Apply cooldown after both successful and failed attempts so repeated clicks don't hammer IMAP.
+  if (cooldownMs > 0 && syncState.lastSyncAt > 0 && Date.now() - syncState.lastSyncAt < cooldownMs) {
     return { ok: true, alreadyRunning: false, tooSoon: true, scanned: 0, recorded: 0 };
   }
 
@@ -514,6 +540,7 @@ const syncNow = async ({ prisma, ImapFlow, config = getConfig(), cooldownMs = 0 
     syncState.lastError = err.message || String(err);
     return { ok: false, code: 502, error: `Could not read the mailbox: ${syncState.lastError}` };
   } finally {
+    syncState.lastSyncAt = Date.now();
     syncState.busy = false;
   }
 };

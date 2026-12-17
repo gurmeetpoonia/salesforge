@@ -207,7 +207,8 @@ test("syncNow enforces credentials, shared lock, cooldown, and surfaces IMAP err
 
   const st = getStatus(cfg);
   assert.equal(st.enabled, true);
-  assert.equal(st.user, "u@gmail.com");
+  assert.equal("user" in st, false);
+  assert.equal(getStatus(cfg, { includeUser: true }).user, "u@gmail.com");
   assert.ok(st.lastSuccessAt);
   assert.equal(st.lastError, null);
 
@@ -216,31 +217,57 @@ test("syncNow enforces credentials, shared lock, cooldown, and surfaces IMAP err
     async connect() { throw new Error("AUTHENTICATIONFAILED"); }
     async logout() {}
   }
-  const fail = await syncNow({ prisma: makePrisma(), ImapFlow: FailingImap, config: cfg });
+  const fail = await syncNow({ prisma: makePrisma(), ImapFlow: FailingImap, config: cfg, cooldownMs: 10000 });
   assert.equal(fail.ok, false);
   assert.equal(fail.code, 502);
   assert.match(fail.error, /AUTHENTICATIONFAILED/);
   assert.equal(getStatus(cfg).lastError, "AUTHENTICATIONFAILED");
+  assert.equal(getStatus(cfg).lastSuccessAt, null);
+  assert.ok(getStatus(cfg).lastSyncAt);
+
+  // Cooldown also applies after a failed sync so repeated clicks do not hammer IMAP
+  const retryAfterFail = await syncNow({ prisma: makePrisma(), ImapFlow: FailingImap, config: cfg, cooldownMs: 10000 });
+  assert.equal(retryAfterFail.ok, true);
+  assert.equal(retryAfterFail.tooSoon, true);
 });
 
-test("verifyConnection tests live IMAP login and INBOX access", async () => {
+test("verifyConnection tests live IMAP login, INBOX access, and honors cooldown", async () => {
+  resetSyncState();
+  let goodConnects = 0;
   class GoodImap {
     constructor() { this.mailbox = { exists: 42 }; }
-    async connect() {}
+    async connect() { goodConnects += 1; }
     async getMailboxLock() { return { release() {} }; }
     async logout() {}
   }
   const cfg = { host: "imap.gmail.com", port: 993, mailbox: "INBOX", user: "sales@gmail.com", pass: "app-pass", disabled: false };
-  const ok = await verifyConnection({ ImapFlow: GoodImap, config: cfg });
+  const ok = await verifyConnection({ ImapFlow: GoodImap, config: cfg, cooldownMs: 10000 });
   assert.equal(ok.connected, true);
   assert.equal(ok.messages, 42);
   assert.equal(ok.mailbox, "INBOX");
+  assert.equal(ok.user, "sales@gmail.com");
+  assert.equal(goodConnects, 1);
 
+  const okCached = await verifyConnection({ ImapFlow: GoodImap, config: cfg, cooldownMs: 10000 });
+  assert.equal(okCached.connected, true);
+  assert.equal(okCached.cached, true);
+  assert.equal(okCached.tooSoon, true);
+  assert.equal(goodConnects, 1);
+
+  resetSyncState();
+  let badConnects = 0;
   class BadImap {
-    async connect() { throw new Error("Invalid credentials"); }
+    async connect() { badConnects += 1; throw new Error("Invalid credentials"); }
     async logout() {}
   }
-  const bad = await verifyConnection({ ImapFlow: BadImap, config: cfg });
+  const bad = await verifyConnection({ ImapFlow: BadImap, config: cfg, cooldownMs: 10000 });
   assert.equal(bad.connected, false);
   assert.match(bad.error, /Invalid credentials/);
+  assert.equal(badConnects, 1);
+
+  const badCached = await verifyConnection({ ImapFlow: BadImap, config: cfg, cooldownMs: 10000 });
+  assert.equal(badCached.connected, false);
+  assert.equal(badCached.cached, true);
+  assert.equal(badCached.tooSoon, true);
+  assert.equal(badConnects, 1);
 });

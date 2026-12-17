@@ -533,11 +533,11 @@ const reply = asyncHandler(async (req, res) => {
 // GET /api/inbox/status?verify=true  (mailbox connection status & optional live IMAP check)
 const status = asyncHandler(async (req, res) => {
   const config = getConfig();
-  const base = getStatus(config);
   const shouldVerify =
     String(req.query.verify || "").toLowerCase() === "true" || req.query.verify === "1";
+  const base = getStatus(config, { includeUser: shouldVerify });
   if (!shouldVerify) return response.success(res, base);
-  const live = await verifyConnection({ config });
+  const live = await verifyConnection({ config, cooldownMs: SYNC_COOLDOWN_MS });
   return response.success(res, { ...base, ...live });
 });
 
