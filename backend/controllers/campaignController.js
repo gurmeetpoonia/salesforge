@@ -955,9 +955,17 @@ const optimization = asyncHandler(async (req, res) => {
       ).size;
 
     const sent = sentEvents.length;
-    const opened = uniqueByType("OPENED");
+    // A click or a reply proves the email was opened, even when the mail app blocked the pixel
+    // (Gmail image blocking, Apple Mail privacy, ...). So "opened" = pixel OR click OR reply, counted once per email.
+    const trackedOpened = uniqueByType("OPENED");
     const clicked = uniqueByType("CLICKED");
     const replied = uniqueByType("REPLIED");
+    const openedIds = new Set(
+      engagementEvents
+        .filter((event) => ["OPENED", "CLICKED", "REPLIED"].includes(event.type) && event.messageId)
+        .map((event) => event.messageId)
+    );
+    const opened = openedIds.size;
     const bounced = uniqueByType("BOUNCED");
     const delivered = Math.max(uniqueByType("DELIVERED"), sent - bounced);
 
@@ -1009,6 +1017,7 @@ const optimization = asyncHandler(async (req, res) => {
       sent,
       delivered,
       opened,
+      trackedOpened,
       clicked,
       replied,
       bounced,
@@ -1031,6 +1040,7 @@ const optimization = asyncHandler(async (req, res) => {
     enrolled: sum("enrolled"),
     sent: sum("sent"),
     opened: sum("opened"),
+    trackedOpened: sum("trackedOpened"),
     clicked: sum("clicked"),
     replied: sum("replied"),
     bounced: sum("bounced"),
