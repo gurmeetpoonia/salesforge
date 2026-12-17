@@ -617,7 +617,14 @@ export default function CampaignStudio({
         audience,
         schedule: new Date(schedule).toISOString(),
         type: "email",
-        content: [{ type: "SEND_EMAIL" }],
+        // The approved draft is stored with the campaign so exactly this email (and its link) is sent.
+        content: [
+          {
+            type: "SEND_EMAIL",
+            subject: chosenVariant?.subject,
+            body: chosenVariant?.body,
+          },
+        ],
         steps: [
           {
             day: 0,
@@ -630,7 +637,7 @@ export default function CampaignStudio({
       toast.success(
         usedFallbackDrafts
           ? `Campaign scheduled for ${count} matching leads using fallback template.`
-          : `Campaign scheduled for ${count} matching leads. Gemini will personalize each email at send time.`,
+          : `Campaign scheduled for ${count} matching leads. the approved draft will be sent with each lead\u2019s name filled in.`,
       );
       onSaved?.();
       onClose?.();
