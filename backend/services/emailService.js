@@ -72,7 +72,7 @@ const getTransporter = () => {
  * @param {string} [opts.text]      – Plain-text fallback (recommended)
  * @returns {Promise<boolean>} true if accepted by the SMTP server, false otherwise
  */
-const send = async ({ to, subject, html, text }) => {
+const send = async ({ to, subject, html, text, onInfo }) => {
   const transporter = getTransporter();
 
   if (!transporter) {
@@ -107,6 +107,13 @@ const send = async ({ to, subject, html, text }) => {
     });
 
     console.log(`[EmailService] Email sent to ${to} | messageId: ${info.messageId}`);
+    if (typeof onInfo === "function") {
+      try {
+        onInfo(info);
+      } catch (_) {
+        /* never block sending */
+      }
+    }
     return true;
   } catch (err) {
     console.error("[EmailService] Failed to send email via SMTP:", err.message || err);
@@ -286,11 +293,15 @@ const htmlWithFooter = messageId
   ? addOpenPixel(footerHtml, { messageId, to: recipientEmail })
   : footerHtml;
 
+let smtpMessageId = null;
 const sentOk = await send({
   to: recipientEmail,
   subject: generated.subject,
   html: htmlWithFooter,
   text: generated.body,
+  onInfo: (info) => {
+    smtpMessageId = info?.messageId || null;
+  },
 });
 
 if (!sentOk && typeof onError === "function") {
@@ -300,7 +311,7 @@ if (!sentOk && typeof onError === "function") {
 if (sentOk && typeof onSent === "function") {
   // Lets the caller save exactly what was sent (shown in the Inbox page).
   try {
-    onSent({ subject: generated.subject, body: generated.body });
+    onSent({ subject: generated.subject, body: generated.body, smtpMessageId });
   } catch (_) {
     /* never block sending */
   }

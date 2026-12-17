@@ -16,7 +16,7 @@ const logger = require("../utils/logger");
 const inboxQuery = require("../services/inboxQuery");
 const { cleanMailText } = require("../utils/mailText");
 const { fillPlaceholders } = require("../utils/draftFill");
-const { pollOnce, getConfig } = require("../services/replyDetectionService");
+const { syncNow, getStatus, verifyConnection, getConfig } = require("../services/replyDetectionService");
 const { INTENTS, effectiveIntent, fallbackSuggestedReply } = require("../utils/replyIntent");
 
 const PREVIEW_CHARS = 180;
@@ -407,7 +407,7 @@ const list = asyncHandler(async (req, res) => {
       interested,
       meetingRequests,
     },
-    replyDetection: { enabled: !cfg.disabled && Boolean(cfg.user && cfg.pass) },
+    replyDetection: getStatus(cfg),
   });
 });
 
@@ -530,36 +530,33 @@ const reply = asyncHandler(async (req, res) => {
   return response.success(res, item);
 });
 
+// GET /api/inbox/status?verify=true  (mailbox connection status & optional live IMAP check)
+const status = asyncHandler(async (req, res) => {
+  const config = getConfig();
+  const base = getStatus(config);
+  const shouldVerify =
+    String(req.query.verify || "").toLowerCase() === "true" || req.query.verify === "1";
+  if (!shouldVerify) return response.success(res, base);
+  const live = await verifyConnection({ config });
+  return response.success(res, { ...base, ...live });
+});
+
 // POST /api/inbox/sync  (check the mailbox for new replies right now)
-let syncing = false;
-let lastSyncAt = 0;
 const sync = asyncHandler(async (req, res) => {
   const config = getConfig();
-  if (config.disabled) return response.error(res, "Reply detection is turned off (REPLY_DETECTION=off).", 409);
-  if (!config.user || !config.pass) {
-    return response.error(res, "Mailbox not connected. Set SMTP_USER and SMTP_PASS (or IMAP_USER and IMAP_PASS) in backend/.env.", 409);
+  const result = await syncNow({ prisma, config, cooldownMs: SYNC_COOLDOWN_MS });
+  if (!result.ok) {
+    if (result.code === 502) logger.warn("inbox.sync_failed", { error: result.error });
+    return response.error(res, result.error, result.code || 502);
   }
-  if (syncing) return response.success(res, { alreadyRunning: true, scanned: 0, recorded: 0 });
-  // A button that is clicked again and again must not read the whole mailbox every time.
-  if (Date.now() - lastSyncAt < SYNC_COOLDOWN_MS) {
-    return response.success(res, { alreadyRunning: false, tooSoon: true, scanned: 0, recorded: 0 });
-  }
-  syncing = true;
-  try {
-    const stats = await pollOnce({ prisma, config });
-    lastSyncAt = Date.now();
-    return response.success(res, { alreadyRunning: false, ...stats });
-  } catch (err) {
-    logger.warn("inbox.sync_failed", { error: err.message });
-    return response.error(res, `Could not read the mailbox: ${err.message}`, 502);
-  } finally {
-    syncing = false;
-  }
+  const { ok, ...payload } = result;
+  return response.success(res, payload);
 });
 
 module.exports = {
   list,
   get,
+  status,
   sync,
   markRead,
   markAllRead,

@@ -8,6 +8,7 @@ const { permit } = require("../middleware/rbac");
 router.use(protect, tenantScope);
 
 router.get("/", ctrl.list);
+router.get("/status", ctrl.status);
 router.post("/sync", permit("MEMBER"), ctrl.sync);
 router.post("/read-all", permit("MEMBER"), ctrl.markAllRead);
 router.get("/:id", ctrl.get);
