@@ -252,26 +252,7 @@ try {
 }
 
 if (!generated?.subject || !generated?.body) {
-  const name = String(lead.name || "").trim();
-  const company = String(lead.companyName || lead.company || "").trim();
-  const campaignName = String(campaign?.name || "our campaign").trim();
-  const greeting = name ? "Hi " + name + "," : "Hello,";
-  const context = company ? " at " + company : "";
-  const detail = String(campaign?.description || "").trim();
-
-  const subject = selectedDraft?.subject || ("Following up: " + campaignName);
-  const body = selectedDraft?.body || [
-    greeting,
-    "",
-    "I'm reaching out regarding " + campaignName + context + ".",
-    detail || "I'd be glad to share more information and learn whether this may be relevant to your team.",
-    "",
-    "Would you be open to a brief conversation?",
-    "",
-    "Best regards"
-  ].join("\n");
-
-  generated = { subject, body: fillSenderName(body, senderName) };
+  generated = buildFallbackCampaignEmail({ lead, campaign, selectedDraft, senderName });
   console.log("[EmailService] Using fallback email template for campaign preview/send.");
 }
 
@@ -382,10 +363,33 @@ const sendReply = async ({ to, subject, text, inReplyTo }) => {
   }
 };
 
+function buildFallbackCampaignEmail({ lead = {}, campaign = {}, selectedDraft = null, senderName = "" } = {}) {
+  const name = String(lead?.name || "").trim();
+  const company = String(lead?.companyName || lead?.company || "").trim();
+  const campaignName = String(campaign?.name || "our campaign").trim();
+  const greeting = name ? "Hi " + name + "," : "Hello,";
+  const context = company ? " at " + company : "";
+
+  const subject = selectedDraft?.subject || ("Following up: " + campaignName);
+  const body = selectedDraft?.body || [
+    greeting,
+    "",
+    "I'm reaching out regarding " + campaignName + context + ".",
+    "I'd be glad to share more information and learn whether this may be relevant to your team.",
+    "",
+    "Would you be open to a brief conversation?",
+    "",
+    "Best regards"
+  ].join("\n");
+
+  return { subject, body: fillSenderName(body, senderName) };
+}
+
 module.exports = {
   send,
   sendNotificationEmail,
   verifyConnection,
   sendCampaignEmail,
   sendReply,
+  buildFallbackCampaignEmail,
 };
