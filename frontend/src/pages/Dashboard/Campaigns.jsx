@@ -285,7 +285,7 @@ const CampaignFunnel = ({ campaign }) => {
     { key: "enrolled", label: "Enrolled", value: enrolled, color: "bg-slate-500 dark:bg-slate-400" },
     { key: "sent", label: "Sent", value: sent, color: "bg-sky-500" },
     { key: "delivered", label: "Delivered", value: delivered, color: "bg-teal-500" },
-    { key: "opened", label: "Tracked Opens", value: opened, color: "bg-indigo-500" },
+    { key: "opened", label: "Opened", value: opened, color: "bg-indigo-500" },
     { key: "clicked", label: "Clicked", value: clicked, color: "bg-blue-500" },
     { key: "replied", label: "Replied", value: replied, color: "bg-emerald-500" },
   ];
@@ -323,6 +323,11 @@ const CampaignFunnel = ({ campaign }) => {
       {sent > 0 && opened === 0 && clicked === 0 && (
         <p className="pt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
           Open & click pixel tracking not active on sent emails yet.
+        </p>
+      )}
+      {sent > 0 && opened > 0 && !(Number(campaign.trackedOpened) > 0) && (
+        <p className="pt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+          Opens counted from replies and clicks. The tracking pixel was not loaded.
         </p>
       )}
     </div>
@@ -492,7 +497,7 @@ const CampaignOptimization = ({
                 <tr>
                   <th className="px-4 py-3">Campaign</th>
                   <th className="px-4 py-3">Conversion Funnel</th>
-                  <th className="px-4 py-3">Tracked Open Rate</th>
+                  <th className="px-4 py-3">Open Rate</th>
                   <th className="px-4 py-3">Click Rate</th>
                   <th className="px-4 py-3">Reply Rate</th>
                   <th className="px-4 py-3">Recommendations</th>
@@ -620,7 +625,7 @@ const CampaignOptimization = ({
                   </td>
                   <td className="px-4 py-3 text-xs font-semibold text-teal-600 dark:text-teal-400">
                     {totalSent > 0 && totalOpened > 0
-                      ? `${totals.openRate ?? 0}% tracked opens`
+                      ? `${totals.openRate ?? 0}% opens`
                       : "No opens tracked yet"}
                   </td>
                   <td className="px-4 py-3 text-xs font-semibold text-blue-600 dark:text-blue-400">
