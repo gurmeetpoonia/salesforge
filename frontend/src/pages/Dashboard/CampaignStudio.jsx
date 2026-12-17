@@ -337,20 +337,24 @@ export default function CampaignStudio({
     email: "alex@acmecorp.com",
   };
 
-  // Which saved draft has the best score (the more detailed tie-breaker decides equal scores).
+    // Which draft has the best score (updates live while editing as well).
   const bestDraftIndex = useMemo(() => {
     if (variants.length < 2) return -1;
     let best = -1;
     let bestKey = -Infinity;
     variants.forEach((v, i) => {
-      const r = scoreDraftMail(v.subject, v.body);
+      const draftId = v.id ?? i;
+      const isEditingThis = editingDraftId === draftId;
+      const r = isEditingThis
+        ? scoreDraftMail(editSubject, editBody)
+        : scoreDraftMail(v.subject, v.body);
       if (r.tieBreaker > bestKey) {
         bestKey = r.tieBreaker;
         best = i;
       }
     });
     return best;
-  }, [variants]);
+  }, [variants, editingDraftId, editSubject, editBody]);
 
   const chosenVariant = useMemo(
     () => variants.find((v) => v.id === selectedVariant) || variants[0] || null,
@@ -483,13 +487,15 @@ export default function CampaignStudio({
     setEditBody(v.body || "");
   };
 
-  const saveEditedDraft = (e, targetId) => {
+    const saveEditedDraft = (e, targetId) => {
     e.stopPropagation();
+    const cleanedSubject = cleanMailText(editSubject);
+    const cleanedBody = cleanMailText(editBody);
     setVariants((prev) =>
       prev.map((v, i) => {
         const currentId = v.id ?? i;
         if (currentId === targetId) {
-          return { ...v, subject: editSubject, body: editBody };
+          return { ...v, subject: cleanedSubject, body: cleanedBody };
         }
         return v;
       }),
@@ -497,6 +503,7 @@ export default function CampaignStudio({
     setEditingDraftId(null);
     toast.success("Draft updated successfully");
   };
+
 
   const cancelEditDraft = (e) => {
     e.stopPropagation();

@@ -185,19 +185,26 @@ export function scoreDraftMail(subject = "", body = "", options = {}) {
     // The closer to about 80 words, the better (0 to 4 points).
     score += Math.max(0, Math.round(4 * (1 - Math.abs(wordCount - 80) / 70)));
   }
-
-  // Cap score below 100 if value prop is missing or internal/generic warnings exist
+  // Cap score below 100 if value prop is missing or internal/generic warnings exist,
+  // while preserving relative separation so two high-scoring capped drafts don't tie at 89.
   let maxAllowed = 100;
   if (!hasClearValueProp || matchedGeneric.length > 0) {
     maxAllowed = 89;
   }
-  // A capped draft keeps its order: a draft that is further from the cap stays lower.
   const rawScore = Math.round(score);
   if (hasInternalText) {
     maxAllowed = 55;
   }
 
-  const finalScore = Math.max(0, Math.min(maxAllowed, rawScore));
+  let cappedScore = rawScore;
+  if (rawScore > maxAllowed) {
+    const overflow = rawScore - maxAllowed;
+    cappedScore =
+      maxAllowed - Math.max(0, 4 - Math.min(4, Math.floor(overflow / 2)));
+  }
+
+  const finalScore = Math.max(0, Math.min(maxAllowed, cappedScore));
+
   const label =
     finalScore >= 80 ? "Strong" : finalScore >= 60 ? "Good" : "Needs work";
 
