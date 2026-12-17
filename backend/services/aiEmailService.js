@@ -2,6 +2,7 @@
 const axios = require("axios");
 const { cleanMailText } = require("../utils/mailText");
 const { fillSenderName } = require("../utils/placeholders");
+const { briefInstruction, PLAIN_TEXT_RULE, QUALITY_BAR } = require("../utils/draftBrief");
 const { GoogleGenAI } = require("@google/genai");
 
 const AI_URL = process.env.AI_URL;
@@ -214,6 +215,8 @@ Rules:
 - Sign the email with the sender name above. If it says "not available", end with the closing line only. NEVER write placeholders such as [Your Name], [Name], [Company] or {{name}}.
 - Include a clear but non-pushy call to action.
 - Links: if the approved draft contains a URL, keep it in the email exactly as written (same characters, plain text, no shortening, no markdown). Never invent, change or add any other URL. If the approved draft has no URL, include no URL.
+- ${PLAIN_TEXT_RULE}
+- ${QUALITY_BAR}
 - Return ONLY valid JSON with exactly two string fields: "subject" and "body".
 - Do not include markdown fences or explanations.
 - The body should be ready to send as HTML-safe plain email text.`;
@@ -695,7 +698,7 @@ Rules:
   }
 };
 
-exports.generateCampaignDraftOptions = async ({ campaignName, prompt, tone, goal, valueProposition, audienceLabel, lead, senderName }) => {
+exports.generateCampaignDraftOptions = async ({ campaignName, prompt, draftBrief, tone, goal, valueProposition, audienceLabel, lead, senderName }) => {
   if (!process.env.GEMINI_API_KEY) throw new Error("Gemini is not configured: GEMINI_API_KEY is missing");
 
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -704,6 +707,7 @@ exports.generateCampaignDraftOptions = async ({ campaignName, prompt, tone, goal
   const requestPrompt = `Create exactly two distinct B2B outreach email alternatives for a campaign.
   Campaign: ${campaignName || "Untitled campaign"}
   Audience: ${audienceLabel || "Selected leads"}
+  ${briefInstruction(draftBrief)}
   User prompt / keywords: ${prompt || "Write relevant, concise outreach"}
   Tone: ${tone || "professional"}
   Goal: ${goal || "replies"}
@@ -712,7 +716,9 @@ exports.generateCampaignDraftOptions = async ({ campaignName, prompt, tone, goal
   Sender (signs the email): ${senderName || "not available"}.
   Formatting: start with a greeting, use short paragraphs separated by a blank line, then a closing line and the signature. Sign with the sender name; if it is not available, end with the closing line only. Never write [Your Name], [Name] or similar placeholders.
   Return ONLY JSON: {"drafts":[{"subject":"...","body":"..."},{"subject":"...","body":"..."}]}.
-  Both drafts must have different angles, a clear but non-pushy CTA, and plain text bodies. Do not include markdown fences, placeholders, or unsupported claims.`;
+  Both drafts must have different angles, a clear but non-pushy CTA, and plain text bodies. Do not include markdown fences, placeholders, or unsupported claims.
+  ${PLAIN_TEXT_RULE}
+  ${QUALITY_BAR}`;
 
   try {
     const response = await generateWithRetry(ai, {
