@@ -38,3 +38,9 @@ test("without messageId nothing changes", () => {
   assert.equal(trackLinks("<a href=\"https://x.com\">x</a>", {}), "<a href=\"https://x.com\">x</a>");
   assert.equal(addOpenPixel("<p>x</p>", {}), "<p>x</p>");
 });
+
+test("addOpenPixel is not hidden with display:none (mail apps skip hidden images and no open is recorded)", () => {
+  const out = addOpenPixel("<p>Hi</p>", { messageId: "m1", to: "a@b.com" });
+  assert.doesNotMatch(out, /display\s*:\s*none/i);
+  assert.match(out, /width="1" height="1"/);
+});

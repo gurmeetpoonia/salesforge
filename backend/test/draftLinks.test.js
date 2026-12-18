@@ -38,3 +38,13 @@ test("linkifyEscapedHtml turns bare URLs into anchors", () => {
   const out = linkifyEscapedHtml("go https://acme.com/a now");
   assert.ok(out.includes('<a href="https://acme.com/a"'));
 });
+
+test("approved draft placeholders are filled and a doubled closing line is removed", () => {
+  const { fillLeadPlaceholders, dedupeClosing } = require("../utils/placeholders");
+  assert.equal(
+    fillLeadPlaceholders("Hi {{first_name}} at {{company_name}}", { name: "Ravi Kumar", companyName: "Acme" }),
+    "Hi Ravi at Acme"
+  );
+  assert.equal(dedupeClosing("Thanks\n\nBest regards,\nBest regards,"), "Thanks\n\nBest regards,");
+  assert.equal(dedupeClosing("Best regards,\nRavi"), "Best regards,\nRavi");
+});

@@ -17,7 +17,8 @@ import {
   Copy,
 } from "lucide-react";
 import { toast } from "sonner";
-import { scoreDraftMail } from "../../utils/scoreDraftMail";
+import { scoreDraftMail, rankDrafts, displayScore } from "../../utils/scoreDraftMail";
+import DraftScoreBreakdown from "../../components/campaign/DraftScoreBreakdown";
 import { cleanMailText } from "../../utils/mailText";
 import { normalizeDestinationUrl, promptNeedsLink, splitTextWithLinks } from "../../utils/draftLinks";
 
@@ -120,8 +121,8 @@ export default function CampaignStudio({
       .filter((s) => s?.subject || s?.body)
       .map((s, idx) => ({
         id: `cloned-${idx + 1}`,
-        subject: s.subject || "",
-        body: s.body || "",
+        subject: cleanMailText(s.subject),
+        body: cleanMailText(s.body),
       }));
   }, [initialData]);
 
@@ -170,6 +171,7 @@ export default function CampaignStudio({
   const [goal, setGoal] = useState("replies");
   const [valueProp, setValueProp] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [draftBrief, setDraftBrief] = useState("");
   const [keywords, setKeywords] = useState("");
   const [destinationUrl, setDestinationUrl] = useState("");
   const [variants, setVariants] = useState(() => initSteps);
@@ -359,20 +361,20 @@ export default function CampaignStudio({
     email: "alex@acmecorp.com",
   };
 
-  // Which saved draft has the best score (the more detailed tie-breaker decides equal scores).
-  const bestDraftIndex = useMemo(() => {
-    if (variants.length < 2) return -1;
-    let best = -1;
-    let bestKey = -Infinity;
-    variants.forEach((v, i) => {
-      const r = scoreDraftMail(v.subject, v.body);
-      if (r.tieBreaker > bestKey) {
-        bestKey = r.tieBreaker;
-        best = i;
-      }
-    });
-    return best;
-  }, [variants]);
+  // What the scorer judges the drafts against: your value proposition, keywords and draft brief.
+  const scoreOptions = useMemo(
+    () => ({ valueProposition: valueProp, brief: draftBrief, keywords }),
+    [valueProp, draftBrief, keywords],
+  );
+  // Every draft scored (brutally). Equal scores are ordered by the finer tie-breaker.
+  // The draft being edited is scored with its live text, so "Best score" moves while you type.
+  const rankedDrafts = useMemo(() => {
+    const live = variants.map((v, i) =>
+      editingDraftId !== null && (v.id ?? i) === editingDraftId ? { ...v, subject: editSubject, body: editBody } : v,
+    );
+    return rankDrafts(live, scoreOptions);
+  }, [variants, scoreOptions, editingDraftId, editSubject, editBody]);
+  const bestDraftIndex = useMemo(() => rankedDrafts.findIndex((r) => r.isBest), [rankedDrafts]);
 
   const chosenVariant = useMemo(
     () => variants.find((v) => v.id === selectedVariant) || variants[0] || null,
@@ -439,14 +441,16 @@ export default function CampaignStudio({
 
   // Drafts are written only from what the owner typed: keywords and a prompt are both required.
   const draftInputIssue = useMemo(() => {
-    if (keywords.trim().length < 3) return "Add campaign keywords.";
-    if (prompt.trim().length < 3) return "Add a campaign prompt.";
+    if (keywords.trim().length < 3 && draftBrief.trim().length < 3)
+      return "Describe the kind of draft you need (or add keywords).";
+    if (prompt.trim().length < 3 && draftBrief.trim().length < 3)
+      return "Describe the kind of draft you need.";
     const { url, error } = normalizeDestinationUrl(destinationUrl);
     if (error) return error;
-    if (!url && promptNeedsLink(prompt, keywords, valueProp))
+    if (!url && promptNeedsLink(prompt, keywords, valueProp, draftBrief))
       return "Your prompt asks for a link. Add the Destination URL, or remove the link request.";
     return "";
-  }, [keywords, prompt, valueProp, destinationUrl]);
+  }, [keywords, prompt, draftBrief, valueProp, destinationUrl]);
 
   const generateCopy = async () => {
     if (draftInputIssue) return toast.error(draftInputIssue);
@@ -464,6 +468,7 @@ export default function CampaignStudio({
         valueProp: valueProp.trim(),
         prompt: prompt.trim(),
         keywords: keywords.trim(),
+        draftBrief: draftBrief.trim(),
         destinationUrl: normalizeDestinationUrl(destinationUrl).url,
       });
       const data = result?.data ?? result;
@@ -486,8 +491,8 @@ export default function CampaignStudio({
       const fallbackDrafts = [
         {
           id: "draft-1",
-          subject: `${name.trim() || "Growth Partnership"} - Quick inquiry`,
-          body: `Hi {{first_name}},\n\nI was reviewing your company profile at {{company_name}} and wanted to connect.\n\n${
+          subject: `${name.trim() || "Outreach"}: an idea for {{company_name}}`,
+          body: `Hi {{first_name}},\n\nTeams like {{company_name}} lose hours every week to manual outreach.\n\n${
             valueProp.trim() ||
             "We provide high-impact automation tools to help teams scale outreach efficiently."
           }${promoLink ? `\n\nMore details: ${promoLink}` : ""}\n\nWould you be open to a quick 10-minute introduction this week?\n\nBest regards,\nSalesForge Team`,
@@ -495,13 +500,19 @@ export default function CampaignStudio({
         {
           id: "draft-2",
           subject: `Streamlining operations at {{company_name}}`,
-          body: `Hello {{first_name}},\n\nReaching out to see if you have explored ways to automate your outreach workflow.\n\n${
+          body: `Hello {{first_name}},\n\nMost outreach teams at companies like {{company_name}} spend their week on manual follow-ups.\n\n${
             prompt.trim() ||
             "Our platform helps accelerate growth with smart personalized tools."
           }${promoLink ? `\n\nMore details: ${promoLink}` : ""}\n\nLet me know if you would be open to a brief conversation.\n\nThanks,\nSalesForge Team`,
         },
       ];
-      setVariants(fallbackDrafts);
+      setVariants(
+        fallbackDrafts.map((v) => ({
+          ...v,
+          subject: cleanMailText(v.subject),
+          body: cleanMailText(v.body),
+        })),
+      );
       setSelectedVariant(fallbackDrafts[0].id);
       setUsedFallbackDrafts(true);
       toast.warning(
@@ -526,7 +537,7 @@ export default function CampaignStudio({
       prev.map((v, i) => {
         const currentId = v.id ?? i;
         if (currentId === targetId) {
-          return { ...v, subject: editSubject, body: editBody };
+          return { ...v, subject: cleanMailText(editSubject), body: cleanMailText(editBody) };
         }
         return v;
       }),
@@ -617,20 +628,27 @@ export default function CampaignStudio({
         audience,
         schedule: new Date(schedule).toISOString(),
         type: "email",
-        content: [{ type: "SEND_EMAIL" }],
+        // The approved draft is stored with the campaign so exactly this email (and its link) is sent.
+        content: [
+          {
+            type: "SEND_EMAIL",
+            subject: chosenVariant?.subject,
+            body: cleanMailText(chosenVariant?.body),
+          },
+        ],
         steps: [
           {
             day: 0,
             time: new Date(schedule).toTimeString().slice(0, 5),
             subject: chosenVariant?.subject,
-            body: chosenVariant?.body,
+            body: cleanMailText(chosenVariant?.body),
           },
         ],
       });
       toast.success(
         usedFallbackDrafts
           ? `Campaign scheduled for ${count} matching leads using fallback template.`
-          : `Campaign scheduled for ${count} matching leads. Gemini will personalize each email at send time.`,
+          : `Campaign scheduled for ${count} matching leads. the approved draft will be sent with each lead\u2019s name filled in.`,
       );
       onSaved?.();
       onClose?.();
@@ -1120,7 +1138,21 @@ export default function CampaignStudio({
                 </p>
                 <div className="grid max-w-3xl gap-4">
                   <div>
-                    <label className={labelClass}>Campaign keywords *</label>
+                    <label className={labelClass}>What kind of draft do you need? *</label>
+                    <textarea
+                      className={`${inputClass} mt-1 min-h-[96px]`}
+                      value={draftBrief}
+                      onChange={(e) => setDraftBrief(e.target.value)}
+                      maxLength={600}
+                      placeholder="e.g. A friendly cold intro to HR heads at 50-200 person IT firms. Offer a 14-day resume-screening pilot and ask for a 15-minute call."
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      {draftBrief.length}/600 · Who it is for, the offer and the tone. The drafts are written to this
+                      brief and then scored against it.
+                    </p>
+                  </div>
+                  <div>
+                    <label className={labelClass}>Campaign keywords</label>
                     <input
                       className={`${inputClass} mt-1`}
                       value={keywords}
@@ -1130,7 +1162,7 @@ export default function CampaignStudio({
                     />
                   </div>
                   <div>
-                    <label className={labelClass}>Campaign prompt *</label>
+                    <label className={labelClass}>Campaign prompt (extra direction)</label>
                     <textarea
                       className={`${inputClass} mt-1 min-h-[72px]`}
                       value={prompt}
@@ -1262,14 +1294,16 @@ export default function CampaignStudio({
                         const renderedBody = previewLiveValues
                           ? renderTemplateWithLead(v.body, previewLead)
                           : v.body;
+                        const rankedInfo = rankedDrafts[index];
                         const draftScore = isEditing
-                          ? scoreDraftMail(editSubject, editBody)
-                          : scoreDraftMail(v.subject, v.body);
+                          ? scoreDraftMail(editSubject, editBody, scoreOptions)
+                          : rankedInfo || scoreDraftMail(v.subject, v.body, scoreOptions);
+                        const scoreTied = !isEditing && Boolean(rankedInfo?.tied);
 
                         const scoreBadgeClass =
-                          draftScore.score >= 80
+                          draftScore.score >= 85
                             ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-                            : draftScore.score >= 60
+                            : draftScore.score >= 70
                               ? "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300"
                               : "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300";
 
@@ -1299,7 +1333,7 @@ export default function CampaignStudio({
                                   title={`${draftScore.label}: ${draftScore.reasons.join(" • ")}`}
                                   className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${scoreBadgeClass}`}
                                 >
-                                  Score: {draftScore.score}/100 ·{" "}
+                                  Score: {displayScore(draftScore, scoreTied)}/100 ·{" "}
                                   {draftScore.mainReason}
                                 </span>
 
@@ -1371,6 +1405,7 @@ export default function CampaignStudio({
                                 <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                                   <LinkedText text={renderedBody} />
                                 </p>
+                                <DraftScoreBreakdown result={draftScore} />
                               </div>
                             )}
                           </div>

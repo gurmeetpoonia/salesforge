@@ -45,6 +45,9 @@ import { toast } from "sonner";
 import { pageCache } from "@/utils/pageCache";
 import { SectionHeading } from "@/components/UI/UptoStyles";
 
+// How often the live numbers refresh (ms). The next refresh starts only after the previous one finished.
+const LIVE_REFRESH_MS = 8000;
+
 const LEADS_PER_PAGE = 5;
 
 const LEAD_STATUS_OPTIONS = [
@@ -282,7 +285,7 @@ const CampaignFunnel = ({ campaign }) => {
     { key: "enrolled", label: "Enrolled", value: enrolled, color: "bg-slate-500 dark:bg-slate-400" },
     { key: "sent", label: "Sent", value: sent, color: "bg-sky-500" },
     { key: "delivered", label: "Delivered", value: delivered, color: "bg-teal-500" },
-    { key: "opened", label: "Tracked Opens", value: opened, color: "bg-indigo-500" },
+    { key: "opened", label: "Opened", value: opened, color: "bg-indigo-500" },
     { key: "clicked", label: "Clicked", value: clicked, color: "bg-blue-500" },
     { key: "replied", label: "Replied", value: replied, color: "bg-emerald-500" },
   ];
@@ -320,6 +323,11 @@ const CampaignFunnel = ({ campaign }) => {
       {sent > 0 && opened === 0 && clicked === 0 && (
         <p className="pt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
           Open & click pixel tracking not active on sent emails yet.
+        </p>
+      )}
+      {sent > 0 && opened > 0 && !(Number(campaign.trackedOpened) > 0) && (
+        <p className="pt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+          Opens counted from replies and clicks. The tracking pixel was not loaded.
         </p>
       )}
     </div>
@@ -454,7 +462,7 @@ const CampaignOptimization = ({
         <div>
           <SectionHeading label="Campaign Optimization" darkMode={darkMode} />
           <p className="-mt-5 text-sm text-slate-500 dark:text-slate-400">
-            Delivery funnel, tracked opens, clicks and replies update live every 5s.
+            Delivery funnel, tracked opens, clicks and replies update live every few seconds.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
@@ -489,7 +497,7 @@ const CampaignOptimization = ({
                 <tr>
                   <th className="px-4 py-3">Campaign</th>
                   <th className="px-4 py-3">Conversion Funnel</th>
-                  <th className="px-4 py-3">Tracked Open Rate</th>
+                  <th className="px-4 py-3">Open Rate</th>
                   <th className="px-4 py-3">Click Rate</th>
                   <th className="px-4 py-3">Reply Rate</th>
                   <th className="px-4 py-3">Recommendations</th>
@@ -617,7 +625,7 @@ const CampaignOptimization = ({
                   </td>
                   <td className="px-4 py-3 text-xs font-semibold text-teal-600 dark:text-teal-400">
                     {totalSent > 0 && totalOpened > 0
-                      ? `${totals.openRate ?? 0}% tracked opens`
+                      ? `${totals.openRate ?? 0}% opens`
                       : "No opens tracked yet"}
                   </td>
                   <td className="px-4 py-3 text-xs font-semibold text-blue-600 dark:text-blue-400">
@@ -772,12 +780,31 @@ const Campaigns = () => {
     loadMetaData();
     loadOptimization(!!pageCache.get("campaigns:optimization"));
 
-    const interval = setInterval(() => {
-      load(true);
-      loadOptimization(true);
-    }, 5000);
+    // Live refresh without piling up requests: the next refresh is scheduled only after the
+    // previous one has finished (the database can be slow), and nothing runs while the tab is hidden.
+    let stopped = false;
+    let timer = null;
+    const tick = async () => {
+      if (stopped) return;
+      if (!document.hidden) {
+        await Promise.allSettled([load(true), loadOptimization(true)]);
+      }
+      if (!stopped) timer = setTimeout(tick, LIVE_REFRESH_MS);
+    };
+    timer = setTimeout(tick, LIVE_REFRESH_MS);
+    const onVisible = () => {
+      if (!document.hidden && !stopped) {
+        clearTimeout(timer);
+        tick();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
 
-    return () => clearInterval(interval);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
 
   // Poll leads for running/completed campaigns without flickering
@@ -825,8 +852,18 @@ const Campaigns = () => {
       }
     };
 
-    refreshLeads();
-    const interval = setInterval(refreshLeads, 5000);
+    let busy = false;
+    const refreshIfIdle = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        await refreshLeads();
+      } finally {
+        busy = false;
+      }
+    };
+    refreshIfIdle();
+    const interval = setInterval(refreshIfIdle, LIVE_REFRESH_MS);
 
     return () => {
       isMounted = false;
