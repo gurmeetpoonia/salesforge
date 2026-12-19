@@ -1,6 +1,12 @@
 // Campaign management - marketing automation and email campaigns.
 const { prisma } = require("../config/postgres");
 const { rankTopRepliedRecipients } = require("../services/emailReplyTrackingService");
+const {
+  rankTopClickedRecipients,
+  summarizeCampaignPerEmailEngagement,
+  getOrgEngagementInsights,
+  normalizeEmail,
+} = require("../services/emailEngagementProbabilityService");
 const { AppError } = require("../middleware/errorHandler");
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
@@ -854,6 +860,7 @@ const optimization = asyncHandler(async (req, res) => {
       replyRate: 0,
       bounceRate: 0,
       lastSentAt: null,
+      topClickedRecipients: [],
       topRepliedRecipients: [],
       recommendations: [],
     };
@@ -942,6 +949,7 @@ const optimization = asyncHandler(async (req, res) => {
     const bounced = uniqueByType("BOUNCED");
     const delivered = Math.max(uniqueByType("DELIVERED"), sent - bounced);
 
+    const topClickedRecipients = rankTopClickedRecipients(engagementEvents, 10);
     const topRepliedRecipients = rankTopRepliedRecipients(engagementEvents, 10);
     const openRate = pct(opened, sent);
     const clickRate = pct(clicked, sent);
@@ -994,6 +1002,7 @@ const optimization = asyncHandler(async (req, res) => {
       clicked,
       replied,
       bounced,
+      topClickedRecipients,
       topRepliedRecipients,
       openRate,
       clickRate,
@@ -1074,7 +1083,7 @@ const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
             { subject: campaign.name },
           ],
         },
-        select: { type: true, recipient: true, metadata: true, createdAt: true },
+        select: { id: true, type: true, recipient: true, messageId: true, metadata: true, createdAt: true },
         orderBy: { createdAt: "desc" },
       })
     : [];
@@ -1095,7 +1104,41 @@ const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
     }
   }
 
+  const recipientByMessageId = new Map();
+  const sentMessageIds = [];
+  for (const ev of emailEvents) {
+    if (ev.type === "SENT" && ev.messageId) {
+      sentMessageIds.push(ev.messageId);
+      if (ev.recipient) recipientByMessageId.set(ev.messageId, ev.recipient);
+    }
+  }
+
+  const trackingEvents = sentMessageIds.length
+    ? await prisma.emailEvent.findMany({
+        where: {
+          orgId: req.orgId,
+          type: { in: ["OPENED", "CLICKED", "REPLIED"] },
+          messageId: { in: sentMessageIds },
+        },
+        select: { id: true, type: true, recipient: true, messageId: true, createdAt: true },
+      })
+    : [];
+
+  const normalizedTracking = trackingEvents.map((ev) => ({
+    ...ev,
+    recipient:
+      ev.recipient && ev.recipient !== "unknown"
+        ? ev.recipient
+        : recipientByMessageId.get(ev.messageId) || ev.recipient,
+  }));
+
+  const engagementByEmail = summarizeCampaignPerEmailEngagement([
+    ...emailEvents,
+    ...normalizedTracking,
+  ]);
+
   const result = enrollments.map((enrollment) => {
+    const eng = engagementByEmail.get(normalizeEmail(enrollment.email));
     const lead = enrollment.leadId ? leadById.get(enrollment.leadId) : null;
     const sentInfo = sentByEmail.get(enrollment.email);
     const isFailed = enrollment.status === "FAILED" || enrollment.status === "BOUNCED";
@@ -1110,6 +1153,12 @@ const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
     return {
       emailsSent: sentInfo?.count || 0,
       lastSentAt: sentInfo?.last || null,
+      opened: Boolean(eng?.opened),
+      openCount: eng?.openCount || 0,
+      clicked: Boolean(eng?.clicked),
+      clickCount: eng?.clickCount || 0,
+      replied: Boolean(eng?.replied),
+      replyCount: eng?.replyCount || 0,
       enrollmentId: enrollment.id,
       leadId: enrollment.leadId,
       name: lead?.name || null,
@@ -1150,6 +1199,13 @@ const generateDrafts = asyncHandler(async (req, res) => {
 });
 
 
+const engagementProbability = asyncHandler(async (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  const topLimit = Math.min(50, Math.max(1, Number(req.query.topLimit) || 10));
+  const insights = await getOrgEngagementInsights(prisma, req.orgId, { limit, topLimit });
+  return response.success(res, insights);
+});
+
 module.exports = {
   copyPreview,
   generateDrafts,
@@ -1166,6 +1222,7 @@ module.exports = {
   stop,
   metrics,
   optimization,
+  engagementProbability,
   getEnrolledLeads,
   CAMPAIGN_STATUSES,
   CAMPAIGN_TYPES

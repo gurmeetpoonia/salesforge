@@ -203,7 +203,17 @@ const tasks = {
             where: {
               orgId: enrollment.sequence.orgId,
               recipient: enrollment.email,
-              type: { in: ["BOUNCED", "REPLIED"] },
+              OR: [
+                { type: "BOUNCED" },
+                ...(enrollment.currentStep > 0
+                  ? [
+                      {
+                        type: "REPLIED",
+                        createdAt: { gte: enrollment.startedAt || enrollment.createdAt },
+                      },
+                    ]
+                  : []),
+              ],
             },
             orderBy: { createdAt: "desc" },
           });

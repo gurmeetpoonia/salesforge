@@ -10,6 +10,7 @@ router.use(protect, tenantScope);
 
 router.get("/metrics", ctrl.metrics);
 router.get("/optimization", ctrl.optimization);
+router.get("/engagement-probability", ctrl.engagementProbability);
 router.post("/audience-preview", ctrl.audiencePreview);
 router.post("/copy-preview", permit("OWNER", "ADMIN"), ctrl.copyPreview);
 router.get("/", ctrl.list);
