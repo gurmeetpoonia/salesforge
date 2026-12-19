@@ -72,7 +72,7 @@ export default function EmailTrackingOverview({ darkMode = false }) {
     { label: "Emails Sent", value: summary?.sent, icon: Mail,
       description: "Recorded sent emails", accent: darkMode ? "bg-blue-900/30 text-blue-400" : "bg-blue-50 text-blue-600" },
     { label: "Emails Opened", value: summary?.opened, icon: MailOpen,
-      description: "Tracked opens (pixel)", accent: darkMode ? "bg-emerald-900/30 text-emerald-400" : "bg-emerald-50 text-emerald-600" },
+      description: "Opened", accent: darkMode ? "bg-emerald-900/30 text-emerald-400" : "bg-emerald-50 text-emerald-600" },
     { label: "Emails Clicked", value: summary?.clicked, icon: MousePointerClick,
       description: "Unique emails with tracked clicks", accent: darkMode ? "bg-violet-900/30 text-violet-400" : "bg-violet-50 text-violet-600" },
   ];
