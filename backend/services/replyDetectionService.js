@@ -707,7 +707,6 @@ const recordReply = async ({
 
     if (
       !String(dupMeta.replyText || "").trim() &&
-      !dupMeta.replyTextChecked &&
       (message.text || typeof message.loadText === "function")
     ) {
       const replyText = await loadReplyText(message);
