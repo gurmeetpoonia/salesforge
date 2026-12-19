@@ -1,10 +1,10 @@
-
 // Reply detection: reads the sending mailbox over IMAP and records a REPLIED email event
 // when a campaign recipient answers. Uses IMAP_* env vars, falling back to SMTP_USER / SMTP_PASS
 // (for Gmail use an App Password). Disabled when no credentials or REPLY_DETECTION=off.
 
 const logger = require("../utils/logger");
 const { handleBounce } = require("./suppressionService");
+
 const AUTO_FROM =
   /^(?:mailer-daemon|postmaster|no-?reply|do-?not-?reply|notifications?)(?:[+._-][^@]*)?@/i;
 
@@ -13,6 +13,7 @@ const AUTO_SUBJECT =
 
 const BOUNCE_SUBJECT =
   /(?:undeliverable|delivery status notification|mail delivery failed|failure notice|returned mail|delivery failure)/i;
+
 const BOUNCE_FROM =
   /(?:mailer-daemon|postmaster)@/i;
 
@@ -32,9 +33,14 @@ const KNOWN_IMAP_HOSTS = {
 
 const inferImapHost = (smtpHost = "") => {
   const clean = String(smtpHost || "").trim().toLowerCase();
+
   if (!clean) return "imap.gmail.com";
   if (KNOWN_IMAP_HOSTS[clean]) return KNOWN_IMAP_HOSTS[clean];
-  if (clean.startsWith("smtp.")) return `imap.${clean.slice(5)}`;
+
+  if (clean.startsWith("smtp.")) {
+    return `imap.${clean.slice(5)}`;
+  }
+
   return "imap.gmail.com";
 };
 
@@ -44,7 +50,10 @@ const normalizePassword = (raw, host) => {
   // Gmail App Passwords are often copied as 4 space-separated 4-char blocks.
   if (String(host || "").toLowerCase().includes("gmail.com")) {
     const compact = pass.replace(/\s+/g, "");
-    if (/^[a-z0-9]{16}$/i.test(compact) && pass.includes(" ")) return compact;
+
+    if (/^[a-z0-9]{16}$/i.test(compact) && pass.includes(" ")) {
+      return compact;
+    }
   }
 
   return pass;
@@ -52,8 +61,10 @@ const normalizePassword = (raw, host) => {
 
 const extractAddress = (value) => {
   if (!value) return "";
+
   const v = typeof value === "string" ? value : value.address || "";
   const m = String(v).match(/<([^>]+)>/);
+
   return (m ? m[1] : String(v)).trim().toLowerCase();
 };
 
@@ -70,7 +81,9 @@ const parseMessageIds = (...values) => {
       const bracketed = str.match(/<[^>\s]+>/g);
 
       if (bracketed && bracketed.length) {
-        for (const id of bracketed) out.add(id.trim().toLowerCase());
+        for (const id of bracketed) {
+          out.add(id.trim().toLowerCase());
+        }
       } else if (str.trim()) {
         out.add(str.trim().toLowerCase());
       }
@@ -125,6 +138,7 @@ const isAutoReply = ({ from, subject, headersText = "" }) => {
 
   return false;
 };
+
 const isBounceNotification = ({ from, subject, headersText = "" }) => {
   if (BOUNCE_FROM.test(from || "")) return true;
   if (BOUNCE_SUBJECT.test(subject || "")) return true;
@@ -180,6 +194,7 @@ const extractBounceDetails = ({ headersText = "", text = "" }) => {
     originalMessageId,
   };
 };
+
 // ---- Reply text (shown in the Inbox page) ----
 
 const MAX_REPLY_CHARS = 4000;
@@ -200,7 +215,11 @@ const cleanReplyText = (raw) => {
       break;
     }
 
-    if (/^\s*-{2,}\s*(original message|forwarded message)\s*-{2,}\s*$/i.test(line)) {
+    if (
+      /^\s*-{2,}\s*(original message|forwarded message)\s*-{2,}\s*$/i.test(
+        line
+      )
+    ) {
       break;
     }
 
@@ -217,7 +236,11 @@ const cleanReplyText = (raw) => {
     out.push(line);
   }
 
-  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim().slice(0, MAX_REPLY_CHARS);
+  return out
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, MAX_REPLY_CHARS);
 };
 
 const htmlToText = (html) =>
@@ -240,6 +263,7 @@ const findTextPart = (node, wantType) => {
   if (Array.isArray(node.childNodes) && node.childNodes.length) {
     for (const child of node.childNodes) {
       const found = findTextPart(child, wantType);
+
       if (found) return found;
     }
 
@@ -251,6 +275,7 @@ const findTextPart = (node, wantType) => {
 
   return type === wantType && disposition !== "attachment" ? node : null;
 };
+
 // Finds a specific MIME content type, including delivery-status reports.
 const findMimePart = (node, wantType) => {
   if (!node) return null;
@@ -269,12 +294,14 @@ const findMimePart = (node, wantType) => {
   if (Array.isArray(node.childNodes)) {
     for (const child of node.childNodes) {
       const found = findMimePart(child, wantType);
+
       if (found) return found;
     }
   }
 
   return null;
 };
+
 const readPart = async (client, uid, node) => {
   const { content } = await client.download(
     uid,
@@ -289,6 +316,7 @@ const readPart = async (client, uid, node) => {
   }
 
   const buf = Buffer.concat(chunks);
+
   const charset = String(
     (node.parameters && node.parameters.charset) || "utf-8"
   ).toLowerCase();
@@ -303,6 +331,7 @@ const readPart = async (client, uid, node) => {
     return buf.toString("utf8");
   }
 };
+
 // Reads the delivery-status section of a bounce notification.
 const fetchBounceText = async (client, uid, bodyStructure) => {
   try {
@@ -317,6 +346,7 @@ const fetchBounceText = async (client, uid, bodyStructure) => {
 
   return fetchReplyText(client, uid, bodyStructure);
 };
+
 // Reads the readable text of one IMAP message.
 // Returns "" when it cannot be read.
 const fetchReplyText = async (client, uid, bodyStructure) => {
@@ -330,7 +360,9 @@ const fetchReplyText = async (client, uid, bodyStructure) => {
     const html = findTextPart(bodyStructure, "text/html");
 
     if (html) {
-      return cleanReplyText(htmlToText(await readPart(client, uid, html)));
+      return cleanReplyText(
+        htmlToText(await readPart(client, uid, html))
+      );
     }
   } catch (_) {
     // The reply is still recorded without its text.
@@ -341,7 +373,9 @@ const fetchReplyText = async (client, uid, bodyStructure) => {
 
 const loadReplyText = async (message) => {
   try {
-    if (message.text) return cleanReplyText(message.text);
+    if (message.text) {
+      return cleanReplyText(message.text);
+    }
 
     if (typeof message.loadText === "function") {
       return cleanReplyText(await message.loadText());
@@ -460,6 +494,7 @@ const findMatchingSentEmail = async ({
     isOutboundEcho: false,
   };
 };
+
 // Matches a bounce only to the exact original outbound SMTP message.
 const findMatchingBouncedEmail = async ({
   prisma,
@@ -491,6 +526,7 @@ const findMatchingBouncedEmail = async ({
     ) || null
   );
 };
+
 // Records one incoming message.
 // Returns { recorded, reason }.
 
@@ -514,7 +550,8 @@ const recordReply = async ({
   if (!from) {
     return { recorded: false, reason: "no-from" };
   }
-    // Handle bounce notifications before normal auto-reply filtering.
+
+  // Handle bounce notifications before normal auto-reply filtering.
   if (
     isBounceNotification({
       from,
@@ -617,7 +654,14 @@ const recordReply = async ({
 
     return { recorded: true, reason: "bounced" };
   }
-  if (!looksLikeReply({ inReplyTo: message.inReplyTo, references: refIds, subject })) {
+
+  if (
+    !looksLikeReply({
+      inReplyTo: message.inReplyTo,
+      references: refIds,
+      subject,
+    })
+  ) {
     return { recorded: false, reason: "not-a-reply" };
   }
 
@@ -658,24 +702,30 @@ const recordReply = async ({
   });
 
   if (dup) {
-    // A reply saved before reply text was stored: fill the text in once.
+    // Retry loading reply text if it was previously unavailable.
     const dupMeta = dup.metadata || {};
 
-    if (!dupMeta.replyTextChecked && (message.text || typeof message.loadText === "function")) {
+    if (
+      !String(dupMeta.replyText || "").trim() &&
+      !dupMeta.replyTextChecked &&
+      (message.text || typeof message.loadText === "function")
+    ) {
       const replyText = await loadReplyText(message);
 
-      await prisma.emailEvent
-        .update({
-          where: { id: dup.id },
-          data: {
-            metadata: {
-              ...dupMeta,
-              replyText,
-              replyTextChecked: true,
+      if (replyText) {
+        await prisma.emailEvent
+          .update({
+            where: { id: dup.id },
+            data: {
+              metadata: {
+                ...dupMeta,
+                replyText,
+                replyTextChecked: true,
+              },
             },
-          },
-        })
-        .catch(() => {});
+          })
+          .catch(() => {});
+      }
     }
 
     return { recorded: false, reason: "duplicate" };
@@ -703,7 +753,7 @@ const recordReply = async ({
         from,
         replySubject: subject || null,
         replyText,
-        replyTextChecked: true,
+        replyTextChecked: Boolean(replyText),
       },
     },
   });
@@ -740,9 +790,9 @@ const getConfig = () => {
 
   const user = String(
     process.env.IMAP_USER ||
-    process.env.SMTP_USER ||
-    process.env.EMAIL_USER ||
-    ""
+      process.env.SMTP_USER ||
+      process.env.EMAIL_USER ||
+      ""
   ).trim();
 
   const rawPass =
@@ -772,7 +822,10 @@ const createImapClient = (ImapFlow, config) => {
   return new Client({
     host: config.host,
     port: config.port,
-    secure: typeof config.secure === "boolean" ? config.secure : config.port === 993,
+    secure:
+      typeof config.secure === "boolean"
+        ? config.secure
+        : config.port === 993,
     auth: {
       user: config.user,
       pass: config.pass,
@@ -908,7 +961,8 @@ const verifyConnection = async ({
   if (!config.user || !config.pass) {
     return {
       connected: false,
-      error: "Mailbox not connected. Set SMTP_USER and SMTP_PASS (or IMAP_USER and IMAP_PASS) in backend/.env.",
+      error:
+        "Mailbox not connected. Set SMTP_USER and SMTP_PASS (or IMAP_USER and IMAP_PASS) in backend/.env.",
     };
   }
 
@@ -961,6 +1015,7 @@ const verifyConnection = async ({
     };
 
     syncState.lastVerifyResult = result;
+
     return result;
   } catch (err) {
     await client.logout().catch(() => {});
@@ -974,6 +1029,7 @@ const verifyConnection = async ({
     };
 
     syncState.lastVerifyResult = result;
+
     return result;
   } finally {
     syncState.lastVerifyAt = Date.now();
@@ -1024,7 +1080,8 @@ const syncNow = async ({
     return {
       ok: false,
       code: 409,
-      error: "Mailbox not connected. Set SMTP_USER and SMTP_PASS (or IMAP_USER and IMAP_PASS) in backend/.env.",
+      error:
+        "Mailbox not connected. Set SMTP_USER and SMTP_PASS (or IMAP_USER and IMAP_PASS) in backend/.env.",
     };
   }
 
