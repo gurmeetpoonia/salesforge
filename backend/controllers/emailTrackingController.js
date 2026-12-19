@@ -8,6 +8,7 @@ const { isSafeHttpUrl, signTrackingLink, verifyTrackingLink } = require("../util
 const { getApiUrlOrLocal } = require("../utils/publicUrl");
 const { classifyHit } = require("../utils/openFilter");
 const { buildAdvancedAnalytics } = require("../services/emailAnalytics");
+const logger = require("../utils/logger");
 
 // 1x1 transparent GIF for email open tracking
 const TRANSPARENT_GIF = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
@@ -23,10 +24,12 @@ const trackOpen = asyncHandler(async (req, res) => {
   });
 
   const verdict = classifyHit({ userAgent: req.headers["user-agent"], sentAt: sentEvent?.createdAt });
+  let openOutcome = verdict.counted ? "counted" : "ignored";
   if (verdict.counted) {
     const recent = await prisma.emailEvent.findFirst({
       where: { messageId, type: "OPENED", createdAt: { gte: new Date(Date.now() - DUPLICATE_WINDOW_MS) } },
     });
+    if (recent) openOutcome = "duplicate";
     if (!recent) {
       await prisma.emailEvent
         .create({
@@ -43,6 +46,18 @@ const trackOpen = asyncHandler(async (req, res) => {
         .catch((e) => console.warn("tracking.open_not_saved", e && e.message));
     }
   }
+
+  // One line per pixel hit, so "no open" can be explained from the logs: did the mail app load the
+  // pixel at all, and if it did, was it counted or ignored (and why).
+  logger.info("tracking.open", {
+    messageId,
+    outcome: openOutcome,
+    reason: verdict.reason,
+    client: verdict.client,
+    sentEventFound: Boolean(sentEvent),
+    secondsSinceSent: sentEvent?.createdAt ? Math.round((Date.now() - new Date(sentEvent.createdAt).getTime()) / 1000) : null,
+    userAgent: String(req.headers["user-agent"] || "").slice(0, 120),
+  });
 
   res.set({
     "Content-Type": "image/gif",
@@ -78,6 +93,14 @@ const trackClick = asyncHandler(async (req, res) => {
 
   // Security scanners follow every link. The visitor is still redirected, but a scanner hit is not counted.
   const verdict = classifyHit({ userAgent: req.headers["user-agent"], sentAt: sentEvent?.createdAt });
+  logger.info("tracking.click", {
+    messageId,
+    outcome: verdict.counted ? "counted" : "ignored",
+    reason: verdict.reason,
+    client: verdict.client,
+    sentEventFound: Boolean(sentEvent),
+    userAgent: String(req.headers["user-agent"] || "").slice(0, 120),
+  });
   if (verdict.counted) {
     await prisma.emailEvent
       .create({
