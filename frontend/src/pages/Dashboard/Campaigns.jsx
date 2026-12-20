@@ -161,30 +161,19 @@ const Tilt3D = ({ children, max = 6, className = "" }) => {
 };
 
 const RATE_TONES = {
-  teal: {
-    chip: "bg-teal-500/15 text-teal-600 dark:bg-teal-400/15 dark:text-teal-300",
-    wash: "from-teal-400/20",
-  },
-  blue: {
-    chip: "bg-sky-500/15 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300",
-    wash: "from-sky-400/20",
-  },
-  emerald: {
-    chip: "bg-emerald-500/15 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300",
-    wash: "from-emerald-400/20",
-  },
+  teal: "bg-teal-500/15 text-teal-600 dark:bg-teal-400/15 dark:text-teal-300",
+  blue: "bg-sky-500/15 text-sky-600 dark:bg-sky-400/15 dark:text-sky-300",
+  emerald: "bg-emerald-500/15 text-emerald-600 dark:bg-emerald-400/15 dark:text-emerald-300",
 };
 
-// One rate (open / click / reply) as a glass tile with a ring gauge.
-const RateTile = ({ label, Icon, tone = "teal", rate, count, sent, thresholds, emptyLabel, subLabel, note }) => {
+// Compact rate cell (open / click / reply): label, mini ring, count and a status badge.
+const RateCell = ({ label, Icon, tone = "teal", rate, count, sent, thresholds, emptyLabel, note }) => {
   const numericRate = Math.max(0, Math.min(100, Number(rate) || 0));
   const numericCount = Number(count) || 0;
-  const numericSent = Number(sent) || 0;
-  const hasData = numericSent > 0 && numericCount > 0;
-  const t = RATE_TONES[tone] || RATE_TONES.teal;
+  const hasData = (Number(sent) || 0) > 0 && numericCount > 0;
 
-  const size = 76;
-  const strokeWidth = 7;
+  const size = 46;
+  const strokeWidth = 5;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = hasData ? circumference - (numericRate / 100) * circumference : circumference;
@@ -192,79 +181,70 @@ const RateTile = ({ label, Icon, tone = "teal", rate, count, sent, thresholds, e
   let stroke = "#94a3b8";
   let valueText = "text-slate-500 dark:text-slate-400";
   let badgeText = "Pending";
-  let badgeClass = "border-slate-500/20 bg-slate-500/10 text-slate-600 dark:text-slate-400";
+  let badgeClass = "bg-slate-500/10 text-slate-600 dark:text-slate-400";
   if (hasData) {
     if (numericRate < thresholds.low) {
       stroke = "#f43f5e";
       valueText = "text-rose-600 dark:text-rose-400";
       badgeText = "Low";
-      badgeClass = "border-rose-500/20 bg-rose-500/10 text-rose-600 dark:text-rose-400";
+      badgeClass = "bg-rose-500/10 text-rose-600 dark:text-rose-400";
     } else if (numericRate <= thresholds.high) {
       stroke = "#f59e0b";
       valueText = "text-amber-600 dark:text-amber-400";
       badgeText = "Fair";
-      badgeClass = "border-amber-500/20 bg-amber-500/10 text-amber-600 dark:text-amber-400";
+      badgeClass = "bg-amber-500/10 text-amber-600 dark:text-amber-400";
     } else {
       stroke = "#10b981";
       valueText = "text-emerald-600 dark:text-emerald-400";
       badgeText = "Strong";
-      badgeClass = "border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
+      badgeClass = "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400";
     }
   }
 
   return (
-    <Tilt3D max={7} className="h-full">
-      <div className="relative h-full overflow-hidden rounded-2xl border border-white/70 bg-white/60 p-4 shadow-[0_14px_34px_rgba(15,23,42,0.12),0_1px_0_rgba(255,255,255,0.9)_inset] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.05] dark:shadow-[0_14px_34px_rgba(0,0,0,0.45),0_1px_0_rgba(255,255,255,0.08)_inset]">
-        <div aria-hidden="true" className={`pointer-events-none absolute inset-0 bg-linear-to-br ${t.wash} via-transparent to-transparent`} />
-        <div className="relative">
-          <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-              <span className={`inline-flex h-7 w-7 items-center justify-center rounded-lg ${t.chip}`}>
-                <Icon className="h-3.5 w-3.5" />
-              </span>
-              {label}
-            </span>
-            <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${badgeClass}`}>{badgeText}</span>
-          </div>
-
-          <div className="mt-4 flex items-center gap-4">
-            <div className="relative shrink-0" style={{ width: size, height: size }}>
-              <svg width={size} height={size} className="-rotate-90" style={{ filter: hasData ? `drop-shadow(0 4px 8px ${stroke}66)` : "none" }}>
-                <circle cx={size / 2} cy={size / 2} r={radius} fill="transparent" stroke="currentColor" strokeWidth={strokeWidth} className="text-slate-200/90 dark:text-white/10" />
-                <circle
-                  cx={size / 2}
-                  cy={size / 2}
-                  r={radius}
-                  fill="transparent"
-                  stroke={stroke}
-                  strokeWidth={strokeWidth}
-                  strokeLinecap="round"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={dashOffset}
-                  className="transition-all duration-700"
-                />
-              </svg>
-              <span className={`absolute inset-0 flex items-center justify-center text-base font-extrabold tracking-tight ${valueText}`}>
-                {hasData ? `${numericRate}%` : "—"}
-              </span>
-            </div>
-
-            <div className="min-w-0">
-              {hasData ? (
-                <>
-                  <p className="text-2xl font-extrabold leading-none text-slate-900 dark:text-white">{numericCount}</p>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{subLabel}</p>
-                </>
-              ) : (
-                <p className="max-w-[130px] text-xs font-medium leading-snug text-slate-500 dark:text-slate-400">{emptyLabel}</p>
-              )}
-            </div>
-          </div>
-
-          {note && <p className="mt-3 text-[11px] leading-snug text-slate-500 dark:text-slate-400">{note}</p>}
-        </div>
+    <div
+      className="flex items-center gap-2.5 rounded-xl border border-white/70 bg-white/60 px-2.5 py-2 shadow-[0_6px_16px_rgba(15,23,42,0.08),0_1px_0_rgba(255,255,255,0.9)_inset] backdrop-blur-md dark:border-white/10 dark:bg-white/[0.05] dark:shadow-[0_6px_16px_rgba(0,0,0,0.35)]"
+      title={note || undefined}
+    >
+      <div className="relative shrink-0" style={{ width: size, height: size }}>
+        <svg width={size} height={size} className="-rotate-90" style={{ filter: hasData ? `drop-shadow(0 2px 4px ${stroke}66)` : "none" }}>
+          <circle cx={size / 2} cy={size / 2} r={radius} fill="transparent" stroke="currentColor" strokeWidth={strokeWidth} className="text-slate-200/90 dark:text-white/10" />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="transparent"
+            stroke={stroke}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            className="transition-all duration-700"
+          />
+        </svg>
+        <span className={`absolute inset-0 flex items-center justify-center text-[11px] font-extrabold ${valueText}`}>
+          {hasData ? `${numericRate}%` : "—"}
+        </span>
       </div>
-    </Tilt3D>
+      <div className="min-w-0">
+        <p className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          <span className={`inline-flex h-4 w-4 items-center justify-center rounded ${RATE_TONES[tone] || RATE_TONES.teal}`}>
+            <Icon className="h-2.5 w-2.5" />
+          </span>
+          {label}
+        </p>
+        <p className="mt-0.5 truncate text-xs text-slate-700 dark:text-slate-200">
+          {hasData ? (
+            <>
+              <b>{numericCount}</b>
+              <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[9px] font-bold ${badgeClass}`}>{badgeText}</span>
+            </>
+          ) : (
+            <span className="text-slate-500 dark:text-slate-400">{emptyLabel}</span>
+          )}
+        </p>
+      </div>
+    </div>
   );
 };
 
@@ -489,128 +469,118 @@ const CampaignOptimization = ({
           </p>
         ) : (
           <>
-            <div className="space-y-4 p-3 sm:p-5">
+            <div className="space-y-3 p-3 sm:p-4">
               {campaigns.map((c) => {
                 const chips = buildRecommendationChips(c);
                 const openedFromEngagement = Number(c.opened) > 0 && !(Number(c.trackedOpened) > 0);
                 return (
                   <article
                     key={c.campaignId}
-                    className="rounded-2xl border border-white/70 bg-white/50 p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08),0_1px_0_rgba(255,255,255,0.85)_inset] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_10px_30px_rgba(0,0,0,0.4),0_1px_0_rgba(255,255,255,0.06)_inset] sm:p-5"
+                    className="rounded-2xl border border-white/70 bg-white/50 px-4 py-3 shadow-[0_10px_26px_rgba(15,23,42,0.08),0_1px_0_rgba(255,255,255,0.85)_inset] backdrop-blur-xl transition hover:-translate-y-0.5 hover:shadow-[0_16px_36px_rgba(15,23,42,0.14)] dark:border-white/10 dark:bg-white/[0.04] dark:shadow-[0_10px_26px_rgba(0,0,0,0.4),0_1px_0_rgba(255,255,255,0.06)_inset]"
                   >
-                    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="grid items-center gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1.2fr)_repeat(3,minmax(0,0.55fr))_repeat(3,minmax(0,1fr))_minmax(0,1.5fr)]">
                       <div className="min-w-0">
-                        <p className="truncate text-base font-bold text-slate-900 dark:text-white">
+                        <p className="truncate text-sm font-bold text-slate-900 dark:text-white" title={c.campaignName}>
                           {c.campaignName}
                         </p>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize ${
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
                               STATUS_STYLE[c.status] || STATUS_STYLE.draft
                             }`}
                           >
                             {c.status}
                           </span>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {c.sent} / {c.enrolled} sent
-                          </span>
                           {c.bounced > 0 && (
-                            <span className="rounded-full border border-rose-500/20 bg-rose-500/10 px-2 py-0.5 text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                            <span className="rounded-full border border-rose-500/20 bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600 dark:text-rose-400">
                               {c.bounced} bounced ({c.bounceRate}%)
                             </span>
                           )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 text-[11px]">
-                        <span className="rounded-xl border border-white/70 bg-white/60 px-3 py-1.5 text-slate-600 shadow-sm dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300">
-                          <b className="text-slate-900 dark:text-white">{c.enrolled ?? 0}</b> enrolled
-                        </span>
-                        <span className="rounded-xl border border-white/70 bg-white/60 px-3 py-1.5 text-slate-600 shadow-sm dark:border-white/10 dark:bg-white/[0.05] dark:text-slate-300">
-                          <b className="text-slate-900 dark:text-white">{c.sent ?? 0}</b> delivered
-                        </span>
-                      </div>
-                    </div>
 
-                    <div className="grid gap-3 md:grid-cols-3">
-                      <RateTile
-                        label="Open Rate"
+                      {[
+                        ["Enrolled", c.enrolled ?? 0],
+                        ["Sent", c.sent ?? 0],
+                        ["Delivered", c.delivered ?? c.sent ?? 0],
+                      ].map(([label, value]) => (
+                        <div key={label} className="text-center">
+                          <p className="text-lg font-extrabold leading-none text-slate-900 dark:text-white">{value}</p>
+                          <p className="mt-1 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                            {label}
+                          </p>
+                        </div>
+                      ))}
+
+                      <RateCell
+                        label="Open"
                         Icon={MailOpen}
                         tone="teal"
                         rate={c.openRate}
                         count={c.opened}
                         sent={c.sent}
                         thresholds={{ low: 20, high: 40 }}
-                        emptyLabel="No opens tracked yet"
-                        subLabel="tracked opens"
+                        emptyLabel="None yet"
                         note={openedFromEngagement ? "Counted from clicks and replies. The tracking pixel was not loaded." : null}
                       />
-                      <RateTile
-                        label="Click Rate"
+                      <RateCell
+                        label="Click"
                         Icon={MousePointerClick}
                         tone="blue"
                         rate={c.clickRate}
                         count={c.clicked}
                         sent={c.sent}
                         thresholds={{ low: 5, high: 15 }}
-                        emptyLabel="No clicks tracked yet"
-                        subLabel="link clicks"
+                        emptyLabel="None yet"
                       />
-                      <RateTile
-                        label="Reply Rate"
+                      <RateCell
+                        label="Reply"
                         Icon={MessageSquareReply}
                         tone="emerald"
                         rate={c.replyRate}
                         count={c.replied}
                         sent={c.sent}
                         thresholds={{ low: 3, high: 10 }}
-                        emptyLabel="No replies tracked yet"
-                        subLabel="replies logged"
+                        emptyLabel="None yet"
                       />
-                    </div>
 
-                    <div className="mt-4">
-                      <p className="mb-2 inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                        <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-                        Recommendations
-                      </p>
-                      {chips.length > 0 ? (
-                        <div className="grid gap-2.5 md:grid-cols-2">
-                          {chips.map((chip) => {
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        {chips.length > 0 ? (
+                          chips.slice(0, 2).map((chip) => {
                             const pStyle = PRIORITY_STYLE[chip.priority] || PRIORITY_STYLE.low;
                             const ChipIcon = chip.Icon;
                             return (
-                              <div
-                                key={chip.id}
-                                className="rounded-xl border border-white/70 bg-white/60 p-3 text-xs shadow-sm backdrop-blur-md transition hover:-translate-y-0.5 hover:shadow-md dark:border-white/10 dark:bg-white/[0.05]"
-                              >
-                                <div className="flex items-start gap-2">
-                                  <span
-                                    className={`mt-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${pStyle.badge}`}
-                                  >
-                                    <ChipIcon className="h-3 w-3" />
-                                    {pStyle.label}
-                                  </span>
-                                  <span className="leading-snug text-slate-700 dark:text-slate-200">
-                                    {chip.text}
-                                  </span>
-                                </div>
+                              <div key={chip.id} className="flex min-w-0 items-center gap-1.5" title={chip.text}>
+                                <span
+                                  className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${pStyle.badge}`}
+                                >
+                                  <ChipIcon className="h-2.5 w-2.5" />
+                                  {pStyle.label}
+                                </span>
+                                <span className="truncate text-[11px] text-slate-700 dark:text-slate-200">{chip.text}</span>
                                 {chip.actionType === "duplicate_subject" && (
                                   <button
                                     type="button"
                                     onClick={() => onDuplicateById?.(c.campaignId)}
-                                    className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-teal-500/30 bg-teal-500/10 px-2.5 py-1 text-[11px] font-semibold text-teal-700 transition hover:bg-teal-500/20 dark:border-teal-400/30 dark:text-teal-300"
+                                    title={chip.actionLabel}
+                                    aria-label={chip.actionLabel}
+                                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-teal-500/30 bg-teal-500/10 text-teal-700 transition hover:bg-teal-500/20 dark:border-teal-400/30 dark:text-teal-300"
                                   >
                                     <Copy className="h-3 w-3" />
-                                    {chip.actionLabel}
                                   </button>
                                 )}
                               </div>
                             );
-                          })}
-                        </div>
-                      ) : (
-                        <p className="text-xs text-slate-400">No suggestions yet</p>
-                      )}
+                          })
+                        ) : (
+                          <span className="text-[11px] text-slate-400">No suggestions yet</span>
+                        )}
+                        {chips.length > 2 && (
+                          <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                            +{chips.length - 2} more
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </article>
                 );
