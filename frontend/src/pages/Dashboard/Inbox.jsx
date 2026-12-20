@@ -93,10 +93,10 @@ const AVATAR_TONES = [
 
 // Glass surfaces: `panel` = a big pane, `softPanel` = a lighter card inside a pane.
 const panel =
-  "rounded-3xl border border-white/80 bg-white/60 backdrop-blur-2xl shadow-[0_1px_0_rgba(255,255,255,0.95)_inset,0_24px_60px_-18px_rgba(15,23,42,0.22),0_6px_16px_-6px_rgba(15,23,42,0.1)] " +
-  "dark:border-white/10 dark:bg-white/[0.05] dark:shadow-[0_1px_0_rgba(255,255,255,0.08)_inset,0_28px_70px_-18px_rgba(0,0,0,0.75),0_6px_18px_-6px_rgba(0,0,0,0.5)]";
+  "rounded-3xl border border-slate-900/[0.06] bg-white/70 backdrop-blur-2xl shadow-[0_24px_60px_-18px_rgba(15,23,42,0.22),0_6px_16px_-6px_rgba(15,23,42,0.1)] " +
+  "dark:border-white/10 dark:bg-white/[0.035] dark:shadow-[0_28px_70px_-18px_rgba(0,0,0,0.75),0_6px_18px_-6px_rgba(0,0,0,0.5)]";
 const softPanel =
-  "border border-white/80 bg-white/70 backdrop-blur-xl shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_10px_26px_-12px_rgba(15,23,42,0.25)] dark:border-white/10 dark:bg-white/[0.06] dark:shadow-[0_1px_0_rgba(255,255,255,0.05)_inset,0_10px_26px_-12px_rgba(0,0,0,0.7)]";
+  "border border-white/80 bg-white/70 backdrop-blur-xl shadow-[0_10px_26px_-12px_rgba(15,23,42,0.25)] dark:border-white/10 dark:bg-white/[0.06] dark:shadow-[0_10px_26px_-12px_rgba(0,0,0,0.7)]";
 const inputGlass =
   "border border-slate-900/10 bg-white/75 backdrop-blur-xl text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-[#00b5ad]/60 focus:ring-4 focus:ring-[#00b5ad]/15 dark:border-white/10 dark:bg-black/25 dark:text-white dark:placeholder:text-slate-500";
 const scrollbar =
@@ -210,7 +210,7 @@ const Avatar = ({ name, size = "h-10 w-10 text-sm", ring = false }) => {
   const [a, b] = toneOf(name);
   return (
     <span
-      className={`flex shrink-0 items-center justify-center rounded-full font-semibold text-white shadow-[0_6px_14px_-3px_rgba(15,23,42,0.4),inset_0_1px_0_rgba(255,255,255,0.4)] ${
+      className={`flex shrink-0 items-center justify-center rounded-full font-semibold text-white shadow-[0_6px_14px_-3px_rgba(15,23,42,0.4)] ${
         ring ? "ring-2 ring-[#00b5ad]/60 ring-offset-2 ring-offset-transparent" : ""
       } ${size}`}
       style={{ background: `linear-gradient(145deg, ${a}, ${b})` }}
@@ -264,7 +264,7 @@ const StatCard = ({ icon: Icon, value, label, color, active, onClick, spark }) =
         style={{ background: `radial-gradient(220px circle at var(--gx,50%) var(--gy,0%), ${color}26, transparent 70%)` }}
       />
       <span
-        className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-[0_8px_16px_-6px_rgba(15,23,42,0.55),inset_0_1px_0_rgba(255,255,255,0.45)]"
+        className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-[0_8px_16px_-6px_rgba(15,23,42,0.55)]"
         style={{ background: `linear-gradient(145deg, ${color}, ${color}bb)`, transform: "translateZ(20px)" }}
       >
         <Icon className="h-5 w-5" />
@@ -296,7 +296,7 @@ const Segmented = ({ id, value, onChange, options, className = "" }) => (
             <motion.span
               layoutId={`seg-${id}`}
               transition={{ type: "spring", stiffness: 500, damping: 38 }}
-              className="absolute inset-0 rounded-xl bg-white shadow-[0_6px_14px_-6px_rgba(15,23,42,0.35),inset_0_1px_0_rgba(255,255,255,1)] dark:bg-white/[0.14] dark:shadow-[0_6px_14px_-6px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.12)]"
+              className="absolute inset-0 rounded-xl bg-white shadow-[0_6px_14px_-6px_rgba(15,23,42,0.35)] dark:bg-white/[0.14] dark:shadow-[0_6px_14px_-6px_rgba(0,0,0,0.7)]"
             />
           )}
           <span className="relative flex items-center gap-1.5">
@@ -711,15 +711,15 @@ const Inbox = () => {
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-gradient-to-br from-slate-50 via-white to-teal-50/70 dark:from-[#050b14] dark:via-[#0a1220] dark:to-[#071a1f]">
       {/* soft colored glow behind the glass panels */}
       <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
-        <div className="absolute -left-24 top-10 h-96 w-96 rounded-full bg-teal-400/25 blur-3xl dark:bg-teal-500/15" />
-        <div className="absolute right-0 top-1/3 h-[28rem] w-[28rem] rounded-full bg-sky-400/20 blur-3xl dark:bg-indigo-500/15" />
-        <div className="absolute bottom-0 left-1/3 h-80 w-80 rounded-full bg-fuchsia-300/20 blur-3xl dark:bg-fuchsia-500/10" />
+        <div className="absolute -left-24 top-10 h-96 w-96 rounded-full bg-teal-400/10 blur-3xl dark:bg-teal-500/[0.06]" />
+        <div className="absolute right-0 top-1/3 h-[28rem] w-[28rem] rounded-full bg-sky-400/10 blur-3xl dark:bg-indigo-500/[0.06]" />
+        <div className="absolute bottom-0 left-1/3 h-80 w-80 rounded-full bg-fuchsia-300/10 blur-3xl dark:bg-fuchsia-500/5" />
       </div>
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col gap-3 px-3 pb-3 pt-3 md:gap-4 md:px-6 md:pb-5 md:pt-5">
         {/* Header */}
         <div className={`flex-wrap items-center gap-3 ${selectedId ? "hidden lg:flex" : "flex"}`}>
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-400 to-[#00a39b] text-white shadow-[0_12px_24px_-8px_rgba(0,181,173,0.8),inset_0_1px_0_rgba(255,255,255,0.4)]">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-400 to-[#00a39b] text-white shadow-[0_12px_24px_-8px_rgba(0,181,173,0.28)]">
             <Mail className="h-5 w-5" />
           </span>
           <div className="min-w-0 flex-1 basis-40">
@@ -748,7 +748,7 @@ const Inbox = () => {
               className={`h-9 w-full rounded-full pl-10 pr-3 text-sm ${inputGlass}`}
             />
           </div>
-          <UptoButton variant="primary" onClick={handleSync} disabled={syncing} className="!h-9 !rounded-full !px-4 shadow-[0_10px_22px_-8px_rgba(0,181,173,0.8)]">
+          <UptoButton variant="primary" onClick={handleSync} disabled={syncing} className="!h-9 !rounded-full !px-4 shadow-[0_10px_22px_-8px_rgba(0,181,173,0.28)]">
             <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
             {syncing ? "Checking..." : "Check for replies"}
           </UptoButton>
@@ -930,7 +930,7 @@ const Inbox = () => {
                         onClick={() => setSelectedId(item.id)}
                         className={`group relative flex w-full items-start gap-3 rounded-2xl border px-3 py-2.5 text-left transition-all duration-200 ${
                           active
-                            ? "border-[#00b5ad]/40 bg-white shadow-[0_18px_34px_-14px_rgba(0,181,173,0.65),0_2px_6px_rgba(15,23,42,0.08)] dark:bg-white/[0.11] lg:translate-x-1"
+                            ? "border-[#00b5ad]/40 bg-white shadow-[0_18px_34px_-14px_rgba(0,181,173,0.28),0_2px_6px_rgba(15,23,42,0.08)] dark:bg-white/[0.11] lg:translate-x-1"
                             : "border-transparent hover:-translate-y-px hover:bg-white/70 hover:shadow-[0_10px_22px_-12px_rgba(15,23,42,0.3)] dark:hover:bg-white/[0.07]"
                         }`}
                       >
@@ -947,7 +947,7 @@ const Inbox = () => {
                             >
                               {nameOf(item)}
                             </span>
-                            {item.unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[#00b5ad] shadow-[0_0_8px_#00b5ad]" />}
+                            {item.unread && <span className="h-2 w-2 shrink-0 rounded-full bg-[#00b5ad] " />}
                             <span className="ml-auto shrink-0 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                               {listTime(item.lastReplyAt || item.sentAt)}
                             </span>
@@ -1007,7 +1007,7 @@ const Inbox = () => {
             <section className={`${panel} min-h-0 flex-col overflow-hidden ${selectedId ? "flex" : "hidden lg:flex"}`}>
               {!selectedId ? (
                 <div className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
-                  <span className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-teal-400/25 to-sky-500/15 text-[#00b5ad] shadow-[0_20px_40px_-16px_rgba(0,181,173,0.6),inset_0_1px_0_rgba(255,255,255,0.5)] ring-1 ring-inset ring-white/40">
+                  <span className="mb-4 flex h-20 w-20 items-center justify-center rounded-3xl bg-gradient-to-br from-teal-400/25 to-sky-500/15 text-[#00b5ad] shadow-[0_20px_40px_-16px_rgba(0,181,173,0.28)] ring-1 ring-inset ring-white/40">
                     <Mail className="h-9 w-9" />
                   </span>
                   <p className="text-base font-semibold text-slate-800 dark:text-slate-100">Select a conversation</p>
@@ -1110,9 +1110,9 @@ const Inbox = () => {
                               {row.kind === "email" && (
                                 /* The campaign email we sent: a "paper" card with a colored header */
                                 <div className="flex justify-end">
-                                  <div className="w-full max-w-3xl overflow-hidden rounded-3xl border border-teal-500/25 bg-white/80 shadow-[0_1px_0_rgba(255,255,255,0.9)_inset,0_22px_44px_-20px_rgba(0,181,173,0.55),0_4px_10px_-4px_rgba(15,23,42,0.1)] backdrop-blur-xl dark:border-teal-400/20 dark:bg-slate-900/60 dark:shadow-[0_1px_0_rgba(255,255,255,0.06)_inset,0_22px_44px_-20px_rgba(0,181,173,0.4)]">
+                                  <div className="w-full max-w-3xl overflow-hidden rounded-3xl border border-teal-500/25 bg-white/80 shadow-[0_22px_44px_-20px_rgba(0,181,173,0.28),0_4px_10px_-4px_rgba(15,23,42,0.1)] backdrop-blur-xl dark:border-teal-400/20 dark:bg-slate-900/60 dark:shadow-[0_22px_44px_-20px_rgba(0,181,173,0.4)]">
                                     <div className="flex flex-wrap items-center gap-2 bg-gradient-to-r from-teal-500/20 via-cyan-500/10 to-transparent px-4 py-2.5">
-                                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-teal-400 to-[#00a39b] text-white shadow-[0_6px_12px_-4px_rgba(0,181,173,0.8)]">
+                                      <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-teal-400 to-[#00a39b] text-white shadow-[0_6px_12px_-4px_rgba(0,181,173,0.28)]">
                                         <Mail className="h-3.5 w-3.5" />
                                       </span>
                                       <span className="text-xs font-bold text-slate-900 dark:text-white">You</span>
@@ -1159,7 +1159,7 @@ const Inbox = () => {
                               {row.kind === "reply" && (
                                 <div className="flex items-end gap-3">
                                   <Avatar name={nameOf(detail)} size="h-9 w-9 text-sm" />
-                                  <div className="min-w-0 max-w-[85%] rounded-3xl rounded-bl-lg border border-white/80 bg-gradient-to-br from-white/95 to-sky-50/80 px-4 py-3 shadow-[0_1px_0_rgba(255,255,255,1)_inset,0_16px_32px_-16px_rgba(15,23,42,0.35)] backdrop-blur-xl dark:border-white/10 dark:from-white/[0.1] dark:to-sky-400/[0.07] dark:shadow-[0_1px_0_rgba(255,255,255,0.08)_inset,0_16px_32px_-16px_rgba(0,0,0,0.8)]">
+                                  <div className="min-w-0 max-w-[85%] rounded-3xl rounded-bl-lg border border-white/80 bg-gradient-to-br from-white/95 to-sky-50/80 px-4 py-3 shadow-[0_16px_32px_-16px_rgba(15,23,42,0.35)] backdrop-blur-xl dark:border-white/10 dark:from-white/[0.1] dark:to-sky-400/[0.07] dark:shadow-[0_16px_32px_-16px_rgba(0,0,0,0.8)]">
                                     <div className="flex flex-wrap items-center gap-x-2 text-xs">
                                       <span className="font-bold text-slate-900 dark:text-white">{nameOf(detail)}</span>
                                       <span className="min-w-0 truncate text-slate-500 dark:text-slate-400">{row.data.from}</span>
@@ -1182,14 +1182,14 @@ const Inbox = () => {
 
                               {row.kind === "out" && (
                                 <div className="flex items-end justify-end gap-3">
-                                  <div className="min-w-0 max-w-[85%] rounded-3xl rounded-br-lg bg-gradient-to-br from-[#00c9bd] to-[#0891b2] px-4 py-3 text-white shadow-[0_1px_0_rgba(255,255,255,0.4)_inset,0_18px_34px_-14px_rgba(0,181,173,0.85)]">
+                                  <div className="min-w-0 max-w-[85%] rounded-3xl rounded-br-lg bg-gradient-to-br from-[#00c9bd] to-[#0891b2] px-4 py-3 text-white shadow-[0_18px_34px_-14px_rgba(0,181,173,0.28)]">
                                     <div className="flex flex-wrap items-center gap-x-2 text-xs">
                                       <span className="font-bold">You{row.data.sentBy ? ` (${row.data.sentBy})` : ""}</span>
                                       <span className="ml-auto text-[11px] font-medium text-white/80">{clockTime(row.data.sentAt)}</span>
                                     </div>
                                     <p className="mt-1.5 whitespace-pre-wrap break-words text-sm leading-relaxed">{row.data.text}</p>
                                   </div>
-                                  <span className="mb-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-400 to-[#00a39b] text-white shadow-[0_6px_12px_-4px_rgba(0,181,173,0.75)]">
+                                  <span className="mb-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-teal-400 to-[#00a39b] text-white shadow-[0_6px_12px_-4px_rgba(0,181,173,0.28)]">
                                     <Send className="h-3.5 w-3.5" />
                                   </span>
                                 </div>
@@ -1353,7 +1353,7 @@ const Inbox = () => {
                             <button
                               type="button"
                               onClick={useSuggestion}
-                              className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3.5 text-xs font-semibold text-white shadow-[0_10px_20px_-8px_rgba(99,102,241,0.8)] transition hover:brightness-110"
+                              className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3.5 text-xs font-semibold text-white shadow-[0_10px_20px_-8px_rgba(99,102,241,0.3)] transition hover:brightness-110"
                             >
                               Use this reply <ArrowRight className="h-3.5 w-3.5" />
                             </button>
@@ -1388,7 +1388,7 @@ const Inbox = () => {
                               <button
                                 type="button"
                                 onClick={useSuggestion}
-                                className="mt-2.5 inline-flex h-8 items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3.5 text-xs font-semibold text-white shadow-[0_10px_20px_-8px_rgba(99,102,241,0.8)] transition hover:brightness-110"
+                                className="mt-2.5 inline-flex h-8 items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-3.5 text-xs font-semibold text-white shadow-[0_10px_20px_-8px_rgba(99,102,241,0.3)] transition hover:brightness-110"
                               >
                                 Use this reply <ArrowRight className="h-3.5 w-3.5" />
                               </button>
@@ -1423,7 +1423,7 @@ const Inbox = () => {
                               type="button"
                               onClick={handleSend}
                               disabled={sending || !draft.trim()}
-                              className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#00c9bd] to-[#0891b2] px-4 text-sm font-semibold text-white shadow-[0_12px_22px_-8px_rgba(0,181,173,0.9),inset_0_1px_0_rgba(255,255,255,0.35)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
+                              className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#00c9bd] to-[#0891b2] px-4 text-sm font-semibold text-white shadow-[0_12px_22px_-8px_rgba(0,181,173,0.9)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
                             >
                               <Send className="h-4 w-4" />
                               {sending ? "Sending..." : "Send Reply"}
