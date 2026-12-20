@@ -7,7 +7,7 @@ const { handleBounce } = require("../services/suppressionService");
 const { isSafeHttpUrl, signTrackingLink, verifyTrackingLink } = require("../utils/trackingLink");
 const { getApiUrlOrLocal } = require("../utils/publicUrl");
 const { classifyHit } = require("../utils/openFilter");
-const { buildAdvancedAnalytics } = require("../services/emailAnalytics");
+const { buildAdvancedAnalytics, countOpenedEmails } = require("../services/emailAnalytics");
 const logger = require("../utils/logger");
 
 // 1x1 transparent GIF for email open tracking
@@ -158,16 +158,15 @@ const listEvents = asyncHandler(async (req, res) => {
 // Rates are based on UNIQUE emails (distinct messageId), so one email opened 5 times is one open
 // and the open rate can never go above 100%. Raw event counts are still returned for reference.
 const analytics = asyncHandler(async (req, res) => {
-  const [byType, topRecipients, totalSent, totalOpenEvents, totalClickEvents, uniqueOpenRows, uniqueClickRows] = await Promise.all([
+  const [byType, topRecipients, totalSent, totalOpenEvents, totalClickEvents, totalOpened, uniqueClickRows] = await Promise.all([
     prisma.emailEvent.groupBy({ by: ["type"], where: { orgId: req.orgId }, _count: { type: true } }),
     prisma.$queryRaw`SELECT recipient, COUNT(*)::int as total, SUM(CASE WHEN type = 'OPENED' THEN 1 ELSE 0 END)::int as opens FROM "email_events" WHERE "orgId" = ${req.orgId} AND recipient != 'unknown' GROUP BY recipient ORDER BY total DESC LIMIT 20`,
     prisma.emailEvent.count({ where: { orgId: req.orgId, type: "SENT" } }),
     prisma.emailEvent.count({ where: { orgId: req.orgId, type: "OPENED" } }),
     prisma.emailEvent.count({ where: { orgId: req.orgId, type: "CLICKED" } }),
-    prisma.$queryRaw`SELECT COUNT(DISTINCT "messageId")::int AS total FROM "email_events" WHERE "orgId" = ${req.orgId} AND type = 'OPENED' AND "messageId" IS NOT NULL`,
+    countOpenedEmails(prisma, req.orgId),
     prisma.$queryRaw`SELECT COUNT(DISTINCT "messageId")::int AS total FROM "email_events" WHERE "orgId" = ${req.orgId} AND type = 'CLICKED' AND "messageId" IS NOT NULL`,
   ]);
-  const totalOpened = Number(uniqueOpenRows?.[0]?.total ?? totalOpenEvents);
   const totalClicked = Number(uniqueClickRows?.[0]?.total ?? totalClickEvents);
   const openRate = totalSent > 0 ? Math.min(100, Math.round((totalOpened / totalSent) * 100)) : 0;
   const clickRate = totalSent > 0 ? Math.min(100, Math.round((totalClicked / totalSent) * 100)) : 0;
