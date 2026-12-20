@@ -428,6 +428,36 @@ test("records a soft bounce without suppressing the recipient", async () => {
   assert.equal(p.created[0].metadata.bounceType, "soft");
   assert.equal(suppressed.length, 0);
 });
+// Gmail-style hard bounce without Original-Message-ID
+test("records a Gmail 550 5.1.1 bounce without an original Message-ID", async () => {
+  const p = makePrisma({ sent: BOUNCE_SENT });
+  const suppressed = [];
+
+  const result = await recordReply({
+    prisma: p,
+    bounceHandler: async (data) => suppressed.push(data),
+    message: {
+      from: "mailer-daemon@googlemail.com",
+      subject: "Address not found",
+      messageId: "<gmail-bounce-test@gmail.com>",
+      headersText: "",
+      text: [
+        "Your message wasn't delivered to lead@gmail.com",
+        "The email account that you tried to reach does not exist.",
+        "550 5.1.1 The email account does not exist.",
+      ].join("\n"),
+    },
+  });
+
+  assert.equal(result.recorded, true);
+  assert.equal(result.reason, "bounced");
+  assert.equal(p.created.length, 1);
+  assert.equal(p.created[0].type, "BOUNCED");
+  assert.equal(p.created[0].recipient, "lead@gmail.com");
+  assert.equal(p.created[0].metadata.bounceType, "hard");
+  assert.equal(p.created[0].metadata.status, "5.1.1");
+  assert.equal(suppressed.length, 1);
+});
 
 // 11. Duplicate bounce detection
 test("does not record or suppress a duplicate bounce", async () => {

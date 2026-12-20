@@ -167,9 +167,10 @@ const extractBounceDetails = ({ headersText = "", text = "" }) => {
     ? recipientMatch[1].trim().replace(/[>,;]+$/, "").toLowerCase()
     : "";
 
-  const statusMatch = source.match(
-    /^\s*status\s*:\s*([45]\.\d+\.\d+)/im
-  );
+  const statusMatch =
+    source.match(/^\s*status\s*:\s*([45]\.\d+\.\d+)/im) ||
+    source.match(/\b[45]\d{2}\s+([45]\.\d+\.\d+)\b/i) ||
+    source.match(/\b([45]\.\d+\.\d+)\b/);
 
   const status = statusMatch ? statusMatch[1] : null;
 
@@ -495,18 +496,19 @@ const findMatchingSentEmail = async ({
   };
 };
 
-// Matches a bounce only to the exact original outbound SMTP message.
+// Matches a bounce using its original SMTP Message-ID when available.
+// Without that ID, only an unambiguous recipient match is accepted.
 const findMatchingBouncedEmail = async ({
   prisma,
   recipient,
   originalMessageId,
 }) => {
-  if (!recipient || !originalMessageId) return null;
+  if (!recipient) return null;
 
   const normalizedRecipient = recipient.trim().toLowerCase();
-  const originalId = parseMessageIds(originalMessageId)[0];
-
-  if (!originalId) return null;
+  const originalId = originalMessageId
+    ? parseMessageIds(originalMessageId)[0]
+    : null;
 
   const candidates = await prisma.emailEvent.findMany({
     where: {
@@ -520,11 +522,16 @@ const findMatchingBouncedEmail = async ({
     take: 100,
   });
 
-  return (
-    candidates.find((row) =>
-      knownOutboundIdsOf(row).includes(originalId)
-    ) || null
-  );
+  if (originalId) {
+    return (
+      candidates.find((row) =>
+        knownOutboundIdsOf(row).includes(originalId)
+      ) || null
+    );
+  }
+
+  // Without an original Message-ID, only match an unambiguous sent email.
+  return candidates.length === 1 ? candidates[0] : null;
 };
 
 // Records one incoming message.
@@ -584,7 +591,6 @@ const recordReply = async ({
 
     if (
       !details.recipient ||
-      !details.originalMessageId ||
       !["hard", "soft"].includes(details.bounceType)
     ) {
       return { recorded: false, reason: "incomplete-bounce-details" };
@@ -882,7 +888,7 @@ const pollOnce = async ({ prisma, ImapFlow, config = getConfig() }) => {
             prisma,
             ownAddress: config.user,
             message: {
-              from: msg.envelope.from && msg.envelope.from[0],
+              from: extractAddress(msg.envelope.from && msg.envelope.from[0]),
               subject: msg.envelope.subject,
               messageId: msg.envelope.messageId,
               inReplyTo: msg.envelope.inReplyTo,
@@ -897,6 +903,19 @@ const pollOnce = async ({ prisma, ImapFlow, config = getConfig() }) => {
 
           if (res.recorded) {
             stats.recorded += 1;
+          } else if (
+            isBounceNotification({
+              from: extractAddress(
+                msg.envelope.from && msg.envelope.from[0]
+              ),
+              subject: msg.envelope.subject,
+              headersText: msg.headers ? msg.headers.toString() : "",
+            })
+          ) {
+            logger.info("reply_detection.bounce_skipped", {
+              uid,
+              reason: res.reason,
+            });
           }
         } catch (msgErr) {
           logger.warn("reply_detection.message_failed", {
