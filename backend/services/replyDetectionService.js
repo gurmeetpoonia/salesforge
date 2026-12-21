@@ -151,7 +151,11 @@ const isBounceNotification = ({ from, subject, headersText = "" }) => {
   );
 };
 
-const extractBounceDetails = ({ headersText = "", text = "" }) => {
+const extractBounceDetails = ({
+  headersText = "",
+  text = "",
+  isBounce = false,
+}) => {
   const source = `${headersText}\n${text}`;
 
   const recipientMatch =
@@ -170,7 +174,7 @@ const extractBounceDetails = ({ headersText = "", text = "" }) => {
   const statusMatch =
     source.match(/^\s*status\s*:\s*([45]\.\d+\.\d+)/im) ||
     source.match(/\b[45]\d{2}\s+([45]\.\d+\.\d+)\b/i) ||
-    source.match(/\b([45]\.\d+\.\d+)\b/);
+    (isBounce ? source.match(/\b([45]\.\d+\.\d+)\b/) : null);
 
   const status = statusMatch ? statusMatch[1] : null;
 
@@ -587,6 +591,7 @@ const recordReply = async ({
     const details = extractBounceDetails({
       headersText: message.headersText,
       text: bounceText,
+      isBounce: true,
     });
 
     if (

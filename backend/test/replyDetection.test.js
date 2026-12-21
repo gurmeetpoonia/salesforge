@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const {
   recordReply,
+  extractBounceDetails,
   fetchReplyText,
   cleanReplyText,
   isAutoReply,
@@ -874,4 +875,23 @@ test("verifyConnection tests live IMAP login, INBOX access, and honors cooldown"
   assert.equal(badCached.cached, true);
   assert.equal(badCached.tooSoon, true);
   assert.equal(badConnects, 1);
+});
+
+test("does not extract fallback status from non-bounce messages", () => {
+  const details = extractBounceDetails({
+    text: "Reference software version 5.1.1 and server IP 192.168.1.1",
+  });
+
+  assert.equal(details.status, null);
+  assert.equal(details.bounceType, "unknown");
+});
+
+test("extracts fallback status from confirmed bounce notifications", () => {
+  const details = extractBounceDetails({
+    text: "Delivery information: 5.1.1",
+    isBounce: true,
+  });
+
+  assert.equal(details.status, "5.1.1");
+  assert.equal(details.bounceType, "hard");
 });
