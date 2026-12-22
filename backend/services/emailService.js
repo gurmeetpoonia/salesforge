@@ -20,7 +20,8 @@ const { trackLinks, addOpenPixel } = require("../utils/emailTracking");
 
 const nodemailer = require("nodemailer");
 const { cleanMailText } = require("../utils/mailText");
-const { fillSenderName } = require("../utils/placeholders");
+const { fillSenderName, fillLeadPlaceholders, dedupeClosing } = require("../utils/placeholders");
+const { extractUrls, sanitizeDraftLinks, linkifyEscapedHtml } = require("../utils/draftLinks");
 const { appendUnsubscribeFooter } = require("./suppressionService");
 const {
   personalizeCampaignEmail,
@@ -71,7 +72,7 @@ const getTransporter = () => {
  * @param {string} [opts.text]      – Plain-text fallback (recommended)
  * @returns {Promise<boolean>} true if accepted by the SMTP server, false otherwise
  */
-const send = async ({ to, subject, html, text, returnMessageId = false }) => {
+const send = async ({ to, subject, html, text, returnMessageId = false, onInfo }) => {
   const transporter = getTransporter();
 
   if (!transporter) {
@@ -106,6 +107,13 @@ const send = async ({ to, subject, html, text, returnMessageId = false }) => {
     });
 
     console.log(`[EmailService] Email sent to ${to} | messageId: ${info.messageId}`);
+    if (typeof onInfo === "function") {
+      try {
+        onInfo(info);
+      } catch (_) {
+        /* never block sending */
+      }
+    }
     return returnMessageId ? { sent: true, messageId: info.messageId, subject } : true;
   } catch (err) {
     console.error("[EmailService] Failed to send email via SMTP:", err.message || err);
@@ -215,7 +223,19 @@ if (!senderName) senderName = String(process.env.EMAIL_SENDER_NAME || "").trim()
 
 let generated;
 
+// The owner approved this exact draft in Campaign Studio, so it is what gets sent (lead name/company and
+// the sender name are filled in). Nothing is rewritten, so wording and links stay the same for every lead.
+// Set personalizeWithAI: true on the campaign's SEND_EMAIL action to let Gemini rewrite it per lead instead.
+const sendAsApproved = Boolean(selectedDraft) && approvedAction?.personalizeWithAI !== true;
+if (sendAsApproved) {
+  generated = {
+    subject: fillLeadPlaceholders(selectedDraft.subject, lead),
+    body: dedupeClosing(fillSenderName(fillLeadPlaceholders(selectedDraft.body, lead), senderName)),
+  };
+}
+
 try {
+  if (sendAsApproved) throw new Error("approved draft is sent as written");
   generated = await personalizeCampaignEmail({
     senderName,
     name: lead.name,
@@ -234,7 +254,7 @@ try {
     stepNumber: (enrollment.currentStep || 0) + 1,
   });
 } catch (aiError) {
-  console.warn(
+  if (!sendAsApproved) console.warn(
     "[EmailService] AI unavailable; using local template:",
     aiError.message || aiError
   );
@@ -269,27 +289,16 @@ if ((!generated?.subject || !generated?.body) && selectedDraft?.subject && selec
 }
 
 if (!generated?.subject || !generated?.body) {
-  const name = String(lead.name || "").trim();
-  const company = String(lead.companyName || lead.company || "").trim();
-  const campaignName = String(campaign?.name || "our campaign").trim();
-  const greeting = name ? "Hi " + name + "," : "Hello,";
-  const context = company ? " at " + company : "";
-  const detail = String(campaign?.description || "").trim();
-
-  const subject = selectedDraft?.subject || ("Following up: " + campaignName);
-  const body = selectedDraft?.body || [
-    greeting,
-    "",
-    "I'm reaching out regarding " + campaignName + context + ".",
-    detail || "I'd be glad to share more information and learn whether this may be relevant to your team.",
-    "",
-    "Would you be open to a brief conversation?",
-    "",
-    "Best regards"
-  ].join("\n");
-
-  generated = { subject, body: fillSenderName(body, senderName) };
+  generated = buildFallbackCampaignEmail({ lead, campaign, selectedDraft, senderName });
   console.log("[EmailService] Using fallback email template for campaign preview/send.");
+}
+
+// Only links the campaign owner wrote (in the approved draft or the campaign description) may appear.
+// Links from the approved draft must stay in the email, exactly as written.
+{
+  const draftUrls = extractUrls(selectedDraft?.body);
+  const allowedUrls = [...new Set([...draftUrls, ...extractUrls(campaign?.description)])];
+  generated.body = sanitizeDraftLinks(generated.body, allowedUrls, { required: draftUrls });
 }
 
 const escapeHtml = (value) => String(value)
@@ -299,11 +308,17 @@ const escapeHtml = (value) => String(value)
   .replace(/"/g, "&quot;")
   .replace(/'/g, "&#39;");
 
-const rawHtml = escapeHtml(cleanMailText(generated.body)).replace(/\r?\n/g, "<br>");
+// Clean once, so the HTML part, the plain-text part and the copy saved for the Inbox are identical.
+generated = { ...generated, body: cleanMailText(generated.body) };
+if (!generated.body) {
+  throw new Error("Campaign email body is empty after cleanup");
+}
+
+const rawHtml = escapeHtml(generated.body).replace(/\r?\n/g, "<br>");
 // Links in the body become signed click-tracking links (needs messageId from the caller).
 const trackedBody = messageId
   ? trackLinks(rawHtml, { messageId, to: recipientEmail })
-  : rawHtml;
+  : linkifyEscapedHtml(rawHtml);
 const footerHtml = appendUnsubscribeFooter(trackedBody, {
   orgId: enrollment?.sequence?.orgId || campaign?.orgId || lead?.orgId || null,
   email: recipientEmail,
@@ -314,12 +329,16 @@ const htmlWithFooter = messageId
   ? addOpenPixel(footerHtml, { messageId, to: recipientEmail })
   : footerHtml;
 
+let smtpMessageId = null;
 const sentOk = await send({
   to: recipientEmail,
   subject: generated.subject,
   html: htmlWithFooter,
   text: generated.body,
   returnMessageId: true,
+  onInfo: (info) => {
+    smtpMessageId = info?.messageId || null;
+  },
 });
 
 if (!sentOk && typeof onError === "function") {
@@ -329,7 +348,7 @@ if (!sentOk && typeof onError === "function") {
 if (sentOk && typeof onSent === "function") {
   // Lets the caller save exactly what was sent (shown in the Inbox page).
   try {
-    onSent({ subject: generated.subject, body: generated.body });
+    onSent({ subject: generated.subject, body: generated.body, smtpMessageId });
   } catch (_) {
     /* never block sending */
   }
@@ -388,10 +407,33 @@ const sendReply = async ({ to, subject, text, inReplyTo }) => {
   }
 };
 
+function buildFallbackCampaignEmail({ lead = {}, campaign = {}, selectedDraft = null, senderName = "" } = {}) {
+  const name = String(lead?.name || "").trim();
+  const company = String(lead?.companyName || lead?.company || "").trim();
+  const campaignName = String(campaign?.name || "our campaign").trim();
+  const greeting = name ? "Hi " + name + "," : "Hello,";
+  const context = company ? " at " + company : "";
+
+  const subject = selectedDraft?.subject || ("Following up: " + campaignName);
+  const body = selectedDraft?.body || [
+    greeting,
+    "",
+    "I'm reaching out regarding " + campaignName + context + ".",
+    "I'd be glad to share more information and learn whether this may be relevant to your team.",
+    "",
+    "Would you be open to a brief conversation?",
+    "",
+    "Best regards"
+  ].join("\n");
+
+  return { subject, body: fillSenderName(body, senderName) };
+}
+
 module.exports = {
   send,
   sendNotificationEmail,
   verifyConnection,
   sendCampaignEmail,
   sendReply,
+  buildFallbackCampaignEmail,
 };

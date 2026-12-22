@@ -85,16 +85,21 @@ const appendUnsubscribeFooter = (html, { orgId, email, leadId = null }) => {
   if (!orgId || !email) return html;
   const frontendUrl = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
   const token = signUnsubscribeToken({ orgId, email, leadId });
-  const unsubscribeUrl = `${frontendUrl}/unsubscribe?token=${encodeURIComponent(token)}`;
+  const encodedToken = encodeURIComponent(token);
+  const unsubscribeUrl = `${frontendUrl}/unsubscribe?token=${encodedToken}`;
+  const complaintUrl = `${frontendUrl}/report-spam?token=${encodedToken}`;
 
   const footer = `
-<div style="margin-top:32px;padding-top:16px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;text-align:center;">
-  Don't want to receive these emails? <a href="${unsubscribeUrl}" style="color:#0d9488;text-decoration:underline;">Unsubscribe</a>
+<div style="margin-top:32px;padding-top:20px;border-top:1px solid #e5e7eb;font-family:Arial,Helvetica,sans-serif;font-size:12px;color:#6b7280;text-align:center;">
+  <p style="margin:0 0 12px 0;color:#6b7280;">Don't want to receive these emails?</p>
+  <div>
+    <a href="${unsubscribeUrl}" style="display:inline-block;margin:0 6px 8px 6px;padding:8px 16px;border-radius:6px;background-color:#f0fdfa;border:1px solid #14b8a6;color:#0f766e;font-size:12px;font-weight:600;text-decoration:none;">Unsubscribe</a>
+    <a href="${complaintUrl}" style="display:inline-block;margin:0 6px 8px 6px;padding:8px 16px;border-radius:6px;background-color:#fef2f2;border:1px solid #f87171;color:#dc2626;font-size:12px;font-weight:600;text-decoration:none;">File Complaint</a>
+  </div>
 </div>`;
 
   return `${html}${footer}`;
 };
-
 module.exports = {
   normalizeEmail,
   getSuppression,

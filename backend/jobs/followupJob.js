@@ -350,6 +350,7 @@ const tasks = {
                 // The real subject and text, shown in the Inbox page.
                 emailSubject: sentContent && sentContent.subject ? String(sentContent.subject).slice(0, 300) : null,
                 emailBody: sentContent && sentContent.body ? String(sentContent.body).slice(0, 8000) : null,
+                smtpMessageId: sentContent && sentContent.smtpMessageId ? String(sentContent.smtpMessageId).slice(0, 300) : null,
               },
             },
           });

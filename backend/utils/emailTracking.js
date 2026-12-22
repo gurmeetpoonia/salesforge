@@ -42,7 +42,9 @@ const trackLinks = (html, { messageId, to }) => {
 
 const addOpenPixel = (html, { messageId, to }) => {
   if (!html || !messageId) return html;
-  const img = `<img src="${escAttr(openUrlFor(messageId, to))}" width="1" height="1" alt="" style="display:none;border:0" />`;
+  // Not display:none. Many mail apps (Outlook, some Gmail views, phones) never load a hidden image, so no open is recorded.
+  // A real 1x1 image that is tiny and see-through is loaded everywhere and still invisible to the reader.
+  const img = `<img src="${escAttr(openUrlFor(messageId, to))}" width="1" height="1" alt="" border="0" style="width:1px;height:1px;border:0;margin:0;padding:0;opacity:0.01;overflow:hidden" />`;
   return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${img}</body>`) : `${html}${img}`;
 };
 
