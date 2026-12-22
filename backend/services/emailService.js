@@ -335,7 +335,6 @@ const sentOk = await send({
   subject: generated.subject,
   html: htmlWithFooter,
   text: generated.body,
-  returnMessageId: true,
   onInfo: (info) => {
     smtpMessageId = info?.messageId || null;
   },
