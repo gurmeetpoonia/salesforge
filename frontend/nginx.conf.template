@@ -8,8 +8,16 @@ server {
   gzip_types text/plain text/css application/javascript application/json image/svg+xml;
   gzip_min_length 1024;
 
+  # The backend address is looked up again at request time (not only when nginx starts),
+  # so a redeployed backend with a new private IP keeps working. DNS_RESOLVER is
+  # 127.0.0.11 under docker compose and [fd12::10] on Railway.
+  resolver ${DNS_RESOLVER} valid=10s ipv6=on;
+
   location /api/ {
-    proxy_pass ${BACKEND_URL}/api/;
+    set $backend_url "${BACKEND_URL}";
+    proxy_pass $backend_url;
+    proxy_connect_timeout 10s;
+    proxy_read_timeout 300s;
     proxy_set_header Host $host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
