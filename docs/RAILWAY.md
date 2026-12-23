@@ -34,7 +34,8 @@ Variable `RAILWAY_DOCKERFILE_PATH` = `scraper/Dockerfile.with-tool`, plus `PORT`
 ## 4. frontend (Docker, root directory `frontend`)
 | Variable | Value |
 |---|---|
-| `BACKEND_URL` | `http://backend.railway.internal:3000` |
+| `BACKEND_URL` | `http://backend.railway.internal:3000` (use the backend service private name) |
+| `DNS_RESOLVER` | `[fd12::10]` (Railway private DNS; needed so nginx follows backend redeploys) |
 | `VITE_GOOGLE_CLIENT_ID` | your Google OAuth client id (build-time) |
 
 Settings -> Networking -> Generate Domain. Put that URL into the backend's `FRONTEND_URL` / `API_URL`.
