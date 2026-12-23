@@ -399,6 +399,15 @@ const update = asyncHandler(async (req, res) => {
 
   await prisma.workflow.update({ where: { id: campaign.id }, data });
 
+  const finalStatus = data.conditions?.status;
+  if (finalStatus !== currentConditions.status && ["completed", "cancelled"].includes(finalStatus)) {
+    await require("../services/activityNotifications").activity(
+      finalStatus === "completed" ? "CAMPAIGN_COMPLETED" : "CAMPAIGN_CANCELLED",
+      { orgId: req.orgId, userId: campaign.userId, campaignId: campaign.id,
+        name: data.name || campaign.name, key: campaign.id }, prisma
+    );
+  }
+
   if (audienceChanged && wasRunning) {
     await reconcileCampaignAudience(campaign.id, req.orgId, req.user.id);
   }
@@ -769,6 +778,12 @@ const stop = asyncHandler(async (req, res) => {
     });
   }
 
+  if (campaign.conditions?.status !== "cancelled") {
+    await require("../services/activityNotifications").activity("CAMPAIGN_CANCELLED", {
+      orgId: req.orgId, userId: campaign.userId, campaignId: campaign.id,
+      name: campaign.name, key: campaign.id,
+    }, prisma);
+  }
   invalidateCache("/campaigns");
 
   return response.success(res, {

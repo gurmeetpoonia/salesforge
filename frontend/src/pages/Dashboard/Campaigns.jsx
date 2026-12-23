@@ -1171,6 +1171,23 @@ const confirmDelete = async () => {
       });
   }, [items, statusFilter, searchQuery, sortBy, optimizationById]);
 
+  // Follow a bell link once, without jumping back on each polling refresh.
+  const focusedKey = useRef(null);
+  useEffect(() => {
+    const id = Number(new URLSearchParams(location.search).get("campaignId"));
+    if (!id || focusedKey.current === location.key || !items.some(c => c.id === id)) return;
+    if (statusFilter !== "all" || searchQuery) {
+      setStatusFilter("all");
+      setSearchQuery("");
+      return;
+    }
+    const row = document.getElementById(`campaign-${id}`);
+    if (!row) return;
+    focusedKey.current = location.key;
+    row.focus();
+    row.scrollIntoView({ block: "center" });
+  }, [items, location.key, location.search, searchQuery, statusFilter, loading]);
+
   const noCampaigns = !loading && !error && items.length === 0;
 
   return (
@@ -1438,7 +1455,7 @@ const confirmDelete = async () => {
 
                     return (
                       <Tilt3D key={c.id} max={expandedId === c.id ? 0 : 2}>
-                        <div className="group relative overflow-hidden rounded-2xl border border-white/70 bg-linear-to-br from-white/85 to-white/55 shadow-[0_12px_30px_rgba(15,23,42,0.10),0_1px_0_rgba(255,255,255,0.9)_inset] backdrop-blur-xl transition-shadow hover:shadow-[0_20px_44px_rgba(15,23,42,0.16),0_1px_0_rgba(255,255,255,0.9)_inset] dark:border-white/10 dark:from-white/[0.07] dark:to-white/[0.03] dark:shadow-[0_12px_30px_rgba(0,0,0,0.45),0_1px_0_rgba(255,255,255,0.07)_inset]">
+                        <div id={`campaign-${c.id}`} tabIndex={-1} className="group relative overflow-hidden rounded-2xl border border-white/70 bg-linear-to-br from-white/85 to-white/55 shadow-[0_12px_30px_rgba(15,23,42,0.10),0_1px_0_rgba(255,255,255,0.9)_inset] backdrop-blur-xl transition-shadow hover:shadow-[0_20px_44px_rgba(15,23,42,0.16),0_1px_0_rgba(255,255,255,0.9)_inset] dark:border-white/10 dark:from-white/[0.07] dark:to-white/[0.03] dark:shadow-[0_12px_30px_rgba(0,0,0,0.45),0_1px_0_rgba(255,255,255,0.07)_inset]">
                           <span
                             aria-hidden="true"
                             className={`absolute inset-y-0 left-0 w-1.5 bg-linear-to-b ${STATUS_ACCENT[statusKey] || STATUS_ACCENT.draft}`}
@@ -1523,7 +1540,19 @@ const confirmDelete = async () => {
                                       <Square className="h-3 w-3 mr-1 text-slate-500" /> Stop
                                     </UptoButton>
                                   </>
-                                ) : !c.active && c.conditions?.status === "scheduled" ? null : c
+                                ) : !c.active && c.conditions?.status === "scheduled" ? (
+                                  <UptoButton
+                                    variant="secondary"
+                                    className="text-xs h-8 px-2.5"
+                                    onClick={() => {
+                                      if (window.confirm(`Cancel scheduled campaign “${c.name}”?`)) {
+                                        handleStop(c.id);
+                                      }
+                                    }}
+                                  >
+                                    <Square className="h-3 w-3 mr-1 text-rose-500" /> Cancel campaign
+                                  </UptoButton>
+                                ) : c
                                     .conditions?.status === "error" ? (
                                   <span className="text-xs font-medium text-rose-500 px-2">
                                     Needs Reconfiguration

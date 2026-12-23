@@ -409,7 +409,11 @@ const Inbox = () => {
   const [q, setQ] = useState("");
   const [page, setPage] = useState(1);
 
+  const target = Number(searchParams.get("conversation"));
   const [selectedId, setSelectedId] = useState(null);
+  useEffect(() => {
+    if (Number.isSafeInteger(target) && target > 0) setSelectedId(target);
+  }, [target, searchParams]);
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState(null);

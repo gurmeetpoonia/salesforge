@@ -62,6 +62,10 @@ const addSuppression = async ({ orgId, email, reason, createdBy = null }) => {
     data: { doNotContact: true },
   });
 
+  await require("./activityNotifications").activity("SUPPRESSION_SAVED", {
+    orgId: numericOrgId, userId: createdBy, id: suppression.id, reason,
+    key: createdBy ? null : [suppression.id, reason],
+  }, prisma);
   return suppression;
 };
 
