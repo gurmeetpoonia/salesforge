@@ -38,7 +38,7 @@ const tasks = {
           type: "LEAD_FOLLOWUP",
           category: "lead",
           message: `Don't forget to follow up with ${lead.name}.`,
-          link: `/app/leads/${lead.id}`,
+          link: `/leads/${lead.id}`,
           metadata: { leadId: lead.id },
         });
         await prisma.lead.update({ where: { id: lead.id }, data: { followupSent: true } });
@@ -604,6 +604,11 @@ const reconcileCompletedCampaigns = async () => {
       where: { id: campaign.sequence.id },
       data: { status: "ARCHIVED" },
     });
+
+    await require("../services/activityNotifications").activity("CAMPAIGN_COMPLETED", {
+      orgId: campaign.orgId, userId: campaign.userId, campaignId: campaign.id,
+      name: campaign.name, key: campaign.id,
+    }, prisma);
 
     logger.info("job.campaign.completed", {
       campaignId: campaign.id,
