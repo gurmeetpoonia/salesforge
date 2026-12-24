@@ -1,7 +1,7 @@
 // Background jobs. All time-based work runs in a single scheduler with safety guards
 // so a slow iteration never overlaps the next one.
 const { checkCampaignSendEligibility } = require("../services/suppressionService");
-const { resolveStepTime } = require("../utils/campaignSchedule");
+const { computeNextStepRunAt } = require("../utils/campaignSchedule");
 const cron = require("node-cron");
 const { prisma } = require("../config/postgres");
 const { AppError } = require("../middleware/errorHandler");
@@ -165,6 +165,9 @@ const tasks = {
 
           // Re-check eligibility at the exact moment of sending (suppression list, DNC,
           // unsubscribes, complaints, replies, and hard bounces occurring after scheduling).
+          // TODO(perf): This runs 3-4 per-enrollment queries inside the send loop so mid-batch
+          // changes are caught immediately. Acceptable at current scale; for larger batches,
+          // pre-batch with filterEligibleCampaignLeads before the loop.
           const eligibility = await checkCampaignSendEligibility({
             orgId: enrollment.sequence.orgId,
             email: enrollment.email,
@@ -321,15 +324,12 @@ const tasks = {
               },
             });
           } else {
-            const nextRunAt = new Date(
-              enrollment.startedAt.getTime() +
-                nextStep.day * 24 * 60 * 60 * 1000
-            );
-
-            const stepTime = resolveStepTime(nextStep, campaign.conditions?.scheduleSlot);
-            if (stepTime) {
-              nextRunAt.setHours(stepTime.hours, stepTime.minutes, 0, 0);
-            }
+            const nextRunAt = computeNextStepRunAt({
+              startedAt: enrollment.startedAt,
+              step: nextStep,
+              fallbackSlot: campaign.conditions?.scheduleSlot,
+              timezoneOffsetMinutes: campaign.conditions?.timezoneOffsetMinutes,
+            });
 
             await prisma.sequenceEnrollment.update({
               where: { id: enrollment.id },

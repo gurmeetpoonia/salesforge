@@ -12,6 +12,7 @@ emailService.sendCampaignEmail = (...args) => stubSendCampaignEmail(...args);
 const {
   resolveCampaignSchedule,
   resolveStepTime,
+  computeNextStepRunAt,
   listScheduleSlots,
 } = require("../utils/campaignSchedule");
 const {
@@ -159,6 +160,7 @@ test("campaignController.create persists morning/afternoon/evening slot metadata
     assert.equal(captured.conditions.scheduleSlot, "evening");
     assert.equal(captured.conditions.scheduleTime, "18:00");
     assert.equal(captured.conditions.schedule, "2026-12-28T12:30:00.000Z");
+    assert.equal(captured.conditions.timezoneOffsetMinutes, -330);
     assert.equal(captured.conditions.steps[0].time, "18:00");
   } finally {
     prisma.workflow.create = origCreate;
@@ -407,6 +409,145 @@ test("processSequenceEnrollments re-checks eligibility at exact send moment and 
       { id: 103, status: "REPLIED", nextRunAt: null },
       { id: 104, status: "BOUNCED", nextRunAt: null },
     ]);
+  } finally {
+    stubSendCampaignEmail = origStub;
+    prisma.sequenceEnrollment.updateMany = origUpdateMany;
+    prisma.sequenceEnrollment.findMany = origFindMany;
+    prisma.sequenceEnrollment.update = origUpdate;
+    prisma.suppression.findUnique = origSupFind;
+    prisma.lead.findFirst = origLeadFind;
+    prisma.emailEvent.findMany = origEventFindMany;
+    prisma.emailEvent.create = origEventCreate;
+  }
+});
+test("computeNextStepRunAt applies stored timezoneOffsetMinutes for preset slots across time zones and midnight boundaries", () => {
+  // IST (UTC+5:30 -> offset -330): Morning 9:00 AM IST is 03:30 UTC, not 09:00 UTC.
+  const istNext = computeNextStepRunAt({
+    startedAt: "2026-12-25T03:30:00.000Z",
+    step: { day: 2, scheduleSlot: "morning" },
+    timezoneOffsetMinutes: -330,
+  });
+  assert.equal(istNext.toISOString(), "2026-12-27T03:30:00.000Z");
+
+  // Midnight boundary: 2026-12-25T20:00Z is 2026-12-26 01:30 AM IST -> day + 1 is Dec 27 09:00 AM IST.
+  const istMidnight = computeNextStepRunAt({
+    startedAt: "2026-12-25T20:00:00.000Z",
+    step: { day: 1 },
+    fallbackSlot: "morning",
+    timezoneOffsetMinutes: -330,
+  });
+  assert.equal(istMidnight.toISOString(), "2026-12-27T03:30:00.000Z");
+
+  // EST (UTC-5 -> offset +300): Afternoon 2:00 PM EST is 19:00 UTC.
+  const estNext = computeNextStepRunAt({
+    startedAt: "2026-12-25T14:00:00.000Z",
+    step: { day: 1, scheduleSlot: "afternoon" },
+    timezoneOffsetMinutes: 300,
+  });
+  assert.equal(estNext.toISOString(), "2026-12-26T19:00:00.000Z");
+
+  // Custom slot with no explicit step.time keeps the campaign's original send time.
+  const customNext = computeNextStepRunAt({
+    startedAt: "2026-12-25T11:45:00.000Z",
+    step: { day: 3 },
+    fallbackSlot: "custom",
+    timezoneOffsetMinutes: -330,
+  });
+  assert.equal(customNext.toISOString(), "2026-12-28T11:45:00.000Z");
+});
+
+test("processSequenceEnrollments schedules follow-up preset slot using campaign timezoneOffsetMinutes", async () => {
+  const origUpdateMany = prisma.sequenceEnrollment.updateMany;
+  const origFindMany = prisma.sequenceEnrollment.findMany;
+  const origUpdate = prisma.sequenceEnrollment.update;
+  const origSupFind = prisma.suppression.findUnique;
+  const origLeadFind = prisma.lead.findFirst;
+  const origEventFindMany = prisma.emailEvent.findMany;
+  const origEventCreate = prisma.emailEvent.create;
+  const origStub = stubSendCampaignEmail;
+
+  let batchServed = false;
+  let capturedUpdate = null;
+
+  stubSendCampaignEmail = async ({ onSent }) => {
+    onSent?.({ subject: "Step 1", body: "Hello", smtpMessageId: "smtp-followup-1" });
+    return true;
+  };
+  prisma.sequenceEnrollment.updateMany = async (args) => {
+    if (args?.where?.id) return { count: 1 };
+    return { count: 0 };
+  };
+  prisma.sequenceEnrollment.findMany = async () => {
+    if (batchServed) return [];
+    batchServed = true;
+    return [
+      {
+        id: 201,
+        sequenceId: 77,
+        leadId: 21,
+        email: "followup@acme.com",
+        status: "ACTIVE",
+        currentStep: 0,
+        retryCount: 0,
+        steps: [
+          { day: 0, time: "09:00", scheduleSlot: "morning" },
+          { day: 2, scheduleSlot: "morning" },
+        ],
+        startedAt: new Date("2026-12-25T03:30:00.000Z"),
+        nextRunAt: new Date(Date.now() - 1000),
+        sequence: {
+          orgId: 12,
+          workflowId: 55,
+          workflow: {
+            id: 55,
+            active: true,
+            trigger: "SCHEDULED_TIME",
+            name: "IST Morning Sequence",
+            description: "Test",
+            conditions: {
+              status: "running",
+              audience: { type: "all" },
+              scheduleSlot: "morning",
+              timezoneOffsetMinutes: -330,
+            },
+            actions: [{ type: "SEND_EMAIL", subject: "Hi", body: "Hello" }],
+          },
+        },
+        lead: {
+          id: 21,
+          name: "Followup Lead",
+          email: "followup@acme.com",
+          doNotContact: false,
+          status: "new",
+          score: 60,
+          tags: [],
+        },
+      },
+    ];
+  };
+  prisma.sequenceEnrollment.update = async ({ data }) => {
+    capturedUpdate = data;
+    return {};
+  };
+  prisma.suppression.findUnique = async () => null;
+  prisma.lead.findFirst = async () => ({
+    id: 21,
+    email: "followup@acme.com",
+    doNotContact: false,
+  });
+  prisma.emailEvent.findMany = async () => [];
+  prisma.emailEvent.create = async () => ({});
+
+  try {
+    await tasks.processSequenceEnrollments();
+
+    assert.ok(capturedUpdate, "Expected enrollment to advance to step 2");
+    assert.equal(capturedUpdate.currentStep, 1);
+    assert.equal(
+      capturedUpdate.nextRunAt.toISOString(),
+      "2026-12-27T03:30:00.000Z",
+      "Morning 9:00 AM IST follow-up must schedule at 03:30Z, not 09:00Z"
+    );
   } finally {
     stubSendCampaignEmail = origStub;
     prisma.sequenceEnrollment.updateMany = origUpdateMany;

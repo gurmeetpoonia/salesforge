@@ -52,6 +52,18 @@ const normalizeSlot = (slot) => {
   return normalized;
 };
 
+const normalizeTimezoneOffset = (timezoneOffsetMinutes) => {
+  if (
+    timezoneOffsetMinutes === undefined ||
+    timezoneOffsetMinutes === null ||
+    String(timezoneOffsetMinutes).trim() === ""
+  ) {
+    return null;
+  }
+  const num = Number(timezoneOffsetMinutes);
+  return Number.isFinite(num) ? num : null;
+};
+
 const pad2 = (n) => String(n).padStart(2, "0");
 
 const formatTimeForOffset = (date, offsetMinutes) => {
@@ -77,13 +89,7 @@ const resolveCampaignSchedule = ({
   const normalizedSlot = normalizeSlot(scheduleSlot);
   const hasExplicitSchedule =
     schedule !== undefined && schedule !== null && String(schedule).trim() !== "";
-  const parsedOffset =
-    timezoneOffsetMinutes !== undefined &&
-    timezoneOffsetMinutes !== null &&
-    timezoneOffsetMinutes !== "" &&
-    Number.isFinite(Number(timezoneOffsetMinutes))
-      ? Number(timezoneOffsetMinutes)
-      : null;
+  const parsedOffset = normalizeTimezoneOffset(timezoneOffsetMinutes);
 
   if (hasExplicitSchedule) {
     const scheduledAt = new Date(schedule);
@@ -101,6 +107,7 @@ const resolveCampaignSchedule = ({
       schedule: scheduledAt.toISOString(),
       scheduleSlot: slot,
       scheduleTime,
+      timezoneOffsetMinutes: parsedOffset,
     };
   }
 
@@ -152,6 +159,7 @@ const resolveCampaignSchedule = ({
       schedule: scheduledAt.toISOString(),
       scheduleSlot: normalizedSlot,
       scheduleTime: slotDef.time,
+      timezoneOffsetMinutes: offsetMin,
     };
   }
 
@@ -164,6 +172,7 @@ const resolveCampaignSchedule = ({
     schedule: null,
     scheduleSlot: null,
     scheduleTime: null,
+    timezoneOffsetMinutes: parsedOffset,
   };
 };
 
@@ -193,7 +202,52 @@ const resolveStepTime = (step, fallbackSlot = null) => {
     return { hours: def.hours, minutes: def.minutes };
   }
 
+  // Intentionally returns null for "custom" (no fixed preset hour) so follow-up
+  // steps without an explicit step.time keep the campaign's original send time.
   return null;
+};
+
+/**
+ * Compute the UTC nextRunAt timestamp for a follow-up sequence step, applying
+ * the campaign owner's stored timezoneOffsetMinutes so preset slots fire at the
+ * intended local time even when the server runs in UTC.
+ */
+const computeNextStepRunAt = ({
+  startedAt,
+  step,
+  fallbackSlot = null,
+  timezoneOffsetMinutes = null,
+} = {}) => {
+  const baseDate = startedAt instanceof Date ? startedAt : new Date(startedAt);
+  const days = Number(step?.day || 0);
+  const nextRunAt = new Date(baseDate.getTime() + days * 24 * 60 * 60 * 1000);
+  const stepTime = resolveStepTime(step, fallbackSlot);
+
+  if (!stepTime) {
+    return nextRunAt;
+  }
+
+  const parsedOffset = normalizeTimezoneOffset(timezoneOffsetMinutes);
+  if (parsedOffset !== null) {
+    const localMs = nextRunAt.getTime() - parsedOffset * 60_000;
+    const localDate = new Date(localMs);
+    const utcMs =
+      Date.UTC(
+        localDate.getUTCFullYear(),
+        localDate.getUTCMonth(),
+        localDate.getUTCDate(),
+        stepTime.hours,
+        stepTime.minutes,
+        0,
+        0
+      ) +
+      parsedOffset * 60_000;
+    return new Date(utcMs);
+  }
+
+  // Fallback for legacy campaigns created before timezoneOffsetMinutes was stored.
+  nextRunAt.setHours(stepTime.hours, stepTime.minutes, 0, 0);
+  return nextRunAt;
 };
 
 module.exports = {
@@ -202,6 +256,8 @@ module.exports = {
   VALID_SLOT_IDS,
   listScheduleSlots,
   normalizeSlot,
+  normalizeTimezoneOffset,
   resolveCampaignSchedule,
   resolveStepTime,
+  computeNextStepRunAt,
 };

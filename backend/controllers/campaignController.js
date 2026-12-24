@@ -319,6 +319,7 @@ const create = asyncHandler(async (req, res) => {
   schedule: resolvedSchedule.schedule,
   scheduleSlot: resolvedSchedule.scheduleSlot,
   scheduleTime: resolvedSchedule.scheduleTime,
+  timezoneOffsetMinutes: resolvedSchedule.timezoneOffsetMinutes,
   status: resolvedSchedule.schedule ? "scheduled" : "draft",
   budget: budget || null,
 },
@@ -393,11 +394,17 @@ const update = asyncHandler(async (req, res) => {
             ? null
             : currentConditions.scheduleSlot,
       scheduleDate,
-      timezoneOffsetMinutes,
+      timezoneOffsetMinutes:
+        timezoneOffsetMinutes !== undefined
+          ? timezoneOffsetMinutes
+          : currentConditions.timezoneOffsetMinutes,
     });
     nextConditions.schedule = resolvedSchedule.schedule;
     nextConditions.scheduleSlot = resolvedSchedule.scheduleSlot;
     nextConditions.scheduleTime = resolvedSchedule.scheduleTime;
+    nextConditions.timezoneOffsetMinutes = resolvedSchedule.schedule
+      ? resolvedSchedule.timezoneOffsetMinutes
+      : null;
     if (
       resolvedSchedule.scheduleTime &&
       Array.isArray(nextConditions.steps) &&
