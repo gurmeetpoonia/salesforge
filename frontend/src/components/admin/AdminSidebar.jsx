@@ -1,4 +1,5 @@
 import {
+  Activity,
   ChevronsLeft,
   ChevronsRight,
   FileText,
@@ -11,16 +12,21 @@ import {
   X,
 } from "lucide-react";
 import React from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useLocation, useNavigate, Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 
 const AdminSidebar = ({ isSidebarOpen, setIsSidebarOpen }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
+  const { pathname, search } = useLocation();
+  const monitoring = pathname === "/admin/monitoring";
+  const view = new URLSearchParams(search).get("view") || "Overview";
+
   const navItems = [
     { name: "System Overview", icon: LayoutDashboard, to: "/admin/dashboard" },
     { name: "User Management", icon: Users, to: "/admin/users" },
+    { name: "Monitoring", icon: Activity, to: "/admin/monitoring" },
     { name: "Server Health", icon: Server, to: "/admin/server-health" },
     { name: "Audit Logs", icon: FileText, to: "/admin/audit-logs" },
     { name: "Global Settings", icon: Settings, to: "/admin/settings" },
@@ -46,7 +52,7 @@ const AdminSidebar = ({ isSidebarOpen, setIsSidebarOpen }) => {
       </button>
 
       <aside
-        className={`fixed md:static inset-y-0 left-0 z-10 flex flex-col bg-white text-white border-r border-slate-200 transition-all duration-300 ease-in-out ${
+        className={`${monitoring ? "sfm-sidebar" : ""} fixed md:static inset-y-0 left-0 z-10 flex flex-col bg-white text-white border-r border-slate-200 transition-all duration-300 ease-in-out ${
           isSidebarOpen
             ? "translate-x-0 w-64"
             : "-translate-x-full w-0 md:w-20 md:translate-x-0"
@@ -98,8 +104,9 @@ const AdminSidebar = ({ isSidebarOpen, setIsSidebarOpen }) => {
           </div>
         </div>
 
-        <nav className="flex-1 px-2 py-4 space-y-1">
+        <nav className="overflow-y-auto flex-1 px-2 py-4 space-y-1">
           {navItems.map((item) => (
+            <React.Fragment key={item.name}>
             <NavLink
               key={item.name}
               to={item.to}
@@ -123,6 +130,15 @@ const AdminSidebar = ({ isSidebarOpen, setIsSidebarOpen }) => {
                 {item.name}
               </span>
             </NavLink>
+            {item.name === "Monitoring" && monitoring && isSidebarOpen && (
+              <div className="sfm-links">
+                {["Logs","Error Tracking","Health Check","Performance","Messages"].map(label =>
+                  <Link key={label} to={{ pathname, search: "?view=" + encodeURIComponent(label) }}
+                    aria-current={view === label ? "page" : undefined}>{label}</Link>
+                )}
+              </div>
+            )}
+            </React.Fragment>
           ))}
         </nav>
 

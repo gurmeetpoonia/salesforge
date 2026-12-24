@@ -21,6 +21,7 @@ const NAV = [
   { name: "Quotes", icon: QuoteIcon, path: "/quotes" },
   { name: "Products", icon: Package, path: "/products" },
   { name: "Playbooks", icon: BookOpen, path: "/playbooks" },
+  { name: "Monitoring", icon: Activity, path: "/monitoring", adminOnly: true },
   { name: "Analytics", icon: AnalyticsIcon, path: "/analytics" },
   { name: "Activities", icon: Activity, path: "/activities" },
   { name: "Calendar", icon: Calendar, path: "/calendar" },
@@ -79,7 +80,13 @@ const Sidebar = ({ isMobileOpen, onMobileClose }) => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, logout, isAdmin } = useAuth();
-  const [isExpanded, setIsExpanded] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(
+  location.pathname === "/monitoring"
+);
+
+useEffect(() => {
+  setIsExpanded(location.pathname === "/monitoring");
+}, [location.pathname]);
   const [inboxUnread, setInboxUnread] = useState(0);
 
   // Unread replies badge on the Inbox menu item. Refreshes every minute and
@@ -118,7 +125,11 @@ const Sidebar = ({ isMobileOpen, onMobileClose }) => {
   };
 
   const userInitial = user?.name?.trim().charAt(0).toUpperCase() || "U";
-  const visibleNav = NAV.filter((item) => !item.adminOnly || isAdmin);
+  const visibleNav = NAV.filter((item) =>
+    item.path === "/monitoring"
+      ? ["OWNER", "ADMIN"].includes(user?.role)
+      : !item.adminOnly || isAdmin
+  );
 
   const sidebarContent = (
     <>
@@ -187,6 +198,65 @@ const Sidebar = ({ isMobileOpen, onMobileClose }) => {
               </div>
             );
           }
+          if (item.path === "/monitoring") {
+  const active = location.pathname === "/monitoring";
+  const currentView =
+    new URLSearchParams(location.search).get("view");
+
+  return (
+    <div key={item.path}>
+      <button
+        type="button"
+        onClick={() => handleNavClick("/monitoring")}
+        title="Monitoring"
+        className={`flex w-full items-center rounded-xl px-4 py-3 text-sm font-medium ${
+          isExpanded || isMobileOpen
+            ? "justify-start gap-3"
+            : "justify-center"
+        } ${
+          active
+            ? "bg-teal-50 text-teal-700 dark:bg-indigo-900/60 dark:text-white"
+            : "text-gray-600 dark:text-gray-300"
+        }`}
+      >
+        <Activity className="h-5 w-5 shrink-0" />
+        {(isExpanded || isMobileOpen) && (
+          <span>Monitoring</span>
+        )}
+      </button>
+
+      {active && (isExpanded || isMobileOpen) && (
+        <div className="ml-6 mt-1 border-l-2 border-indigo-500/40 pl-3">
+          {[
+            "Logs",
+            "Error Tracking",
+            "Health Check",
+            "Performance",
+            "Messages"
+          ].map((view) => (
+            <button
+              key={view}
+              type="button"
+              onClick={() =>
+                handleNavClick(
+                  "/monitoring?view=" +
+                  encodeURIComponent(view)
+                )
+              }
+              className={`block w-full rounded-lg px-3 py-2.5 text-left text-sm ${
+                currentView === view
+                  ? "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-white"
+                  : "text-gray-600 hover:bg-gray-200 dark:text-gray-300 dark:hover:bg-gray-700"
+              }`}
+            >
+              {view}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
           const isActive = location.pathname === item.path;
           return (
             <button
@@ -194,7 +264,7 @@ const Sidebar = ({ isMobileOpen, onMobileClose }) => {
               type="button"
               onClick={() => handleNavClick(item.path)}
               className={`group relative flex w-full items-center rounded-2xl px-4 py-3 text-sm font-medium transition-colors duration-300 ${
-                isExpanded || isMobileOpen ? "justify-start" : "justify-center"
+                isExpanded || isMobileOpen || location.pathname === "/monitoring" ? "justify-start" : "justify-center"
               } ${
                 isActive
                   ? "bg-teal-50 text-teal-700 shadow-sm dark:bg-teal-500/10 dark:text-teal-300"
@@ -262,9 +332,13 @@ const Sidebar = ({ isMobileOpen, onMobileClose }) => {
       {/* Desktop Hover-Expand Sidebar */}
       <aside
         onMouseEnter={() => setIsExpanded(true)}
-        onMouseLeave={() => setIsExpanded(false)}
+        onMouseLeave={() =>
+  setIsExpanded(location.pathname === "/monitoring")
+}
         className={`sidebar-scroll hidden h-full shrink-0 overflow-y-auto border-r border-gray-200 bg-gray-100/95 px-3 py-4 shadow-xl transition-all duration-300 dark:border-gray-700 dark:bg-gray-800/95 dark:shadow-black/30 md:flex md:flex-col ${
-          isExpanded ? "w-72" : "w-24"
+          isExpanded || location.pathname === "/monitoring"
+  ? "w-72"
+  : "w-24"
         }`}
       >
         {sidebarContent}
