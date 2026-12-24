@@ -12,6 +12,8 @@ export const leadService = {
     )
   ),
   enrich: (id) => unwrap(api.post(`/leads/${id}/enrich`)),
+  enrichmentJobStatus: (leadId, jobId) =>
+     unwrap(api.get(`/leads/${leadId}/enrichment-jobs/${jobId}`)),
   create: (data) => unwrap(api.post("/leads", data)),
   update: (id, data) => unwrap(api.patch(`/leads/${id}`, data)),
   remove: (id) => unwrap(api.delete(`/leads/${id}`)),

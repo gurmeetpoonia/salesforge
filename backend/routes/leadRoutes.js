@@ -49,6 +49,11 @@ router.post(
 );
 router.get("/:id", ctrl.getLeadById);
 router.post("/:id/enrich", permit("OWNER", "ADMIN", "MEMBER"), ctrl.enrichLead);
+router.get(
+  "/:id/enrichment-jobs/:jobId",
+  permit("OWNER", "ADMIN", "MEMBER"),
+  ctrl.getLeadEnrichmentJob
+);
 router.post(
   "/",
   permit("OWNER", "ADMIN", "MEMBER"),

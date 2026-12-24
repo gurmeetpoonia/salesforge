@@ -8,10 +8,11 @@ const { AppError } = require("../middleware/errorHandler");
 const { recordAudit } = require("../services/auditService");
 const { incrementUsage, enforcePlanLimit } = require("../services/usageService");
 const { publish } = require("../services/webhookService");
-const leadEnrichmentService = require("../services/leadEnrichmentService");
+const { enqueueLeadEnrichmentJob } = require("../queues/leadEnrichmentQueue");
 const { enrollLeadInActiveCampaigns } = require("../services/campaignAutomationService");
 const { analyzeEmailReply } = require("../services/aiEmailService");
 const { getNextBestAction } = require("../services/nextBestActionService");
+
 const LEAD_INCLUDE = {
   addedBy: { select: { id: true, name: true, email: true } },
   assignedTo: { select: { id: true, name: true, email: true } },
@@ -24,12 +25,24 @@ const safeEnrollLead = async (lead, orgId, userId) => {
   try {
     await enrollLeadInActiveCampaigns(lead, orgId, userId);
   } catch (error) {
-    console.error(`[leadController] Background campaign enrollment skipped for lead ${lead?.id}:`, error.message);
+    console.error(
+      `[leadController] Background campaign enrollment skipped for lead ${lead?.id}:`,
+      error.message
+    );
   }
 };
 
-const buildLeadWhere = ({ search, status, source, tagId, assigneeId, scoreMin, scoreMax }) => {
+const buildLeadWhere = ({
+  search,
+  status,
+  source,
+  tagId,
+  assigneeId,
+  scoreMin,
+  scoreMax,
+}) => {
   const where = {};
+
   if (search) {
     where.OR = [
       { name: { contains: search, mode: "insensitive" } },
@@ -39,13 +52,27 @@ const buildLeadWhere = ({ search, status, source, tagId, assigneeId, scoreMin, s
       { jobTitle: { contains: search, mode: "insensitive" } },
     ];
   }
+
   if (status) where.status = status;
+
   if (source) {
-    // "origin:*" filters match the Source badge in the Leads list (the "Source: X" tag, with the
-    // lead's source field as a fallback). Any other value is the plain source field, as before.
-    const srcTag = (starts) => ({ tags: { some: { tag: { name: { startsWith: `Source: ${starts}`, mode: "insensitive" } } } } });
+    const srcTag = (starts) => ({
+      tags: {
+        some: {
+          tag: {
+            name: {
+              startsWith: `Source: ${starts}`,
+              mode: "insensitive",
+            },
+          },
+        },
+      },
+    });
+
     const ORIGINS = {
-      "origin:excel": { OR: [{ source: "import" }, srcTag("Upload")] },
+      "origin:excel": {
+        OR: [{ source: "import" }, srcTag("Upload")],
+      },
       "origin:linkedin": srcTag("LinkedIn"),
       "origin:apollo": srcTag("Apollo"),
       "origin:website": srcTag("Company website"),
@@ -53,20 +80,40 @@ const buildLeadWhere = ({ search, status, source, tagId, assigneeId, scoreMin, s
       "origin:manual": {
         AND: [
           { source: { notIn: ["import", "database_search"] } },
-          { NOT: { tags: { some: { tag: { name: { startsWith: "Source:", mode: "insensitive" } } } } } },
+          {
+            NOT: {
+              tags: {
+                some: {
+                  tag: {
+                    name: {
+                      startsWith: "Source:",
+                      mode: "insensitive",
+                    },
+                  },
+                },
+              },
+            },
+          },
         ],
       },
     };
-    if (ORIGINS[source]) where.AND = [...(where.AND || []), ORIGINS[source]];
-    else where.source = source;
+
+    if (ORIGINS[source]) {
+      where.AND = [...(where.AND || []), ORIGINS[source]];
+    } else {
+      where.source = source;
+    }
   }
+
   if (assigneeId) where.assignedToId = Number(assigneeId);
   if (tagId) where.tags = { some: { tagId: Number(tagId) } };
+
   if (scoreMin !== undefined || scoreMax !== undefined) {
     where.score = {};
     if (scoreMin !== undefined) where.score.gte = Number(scoreMin);
     if (scoreMax !== undefined) where.score.lte = Number(scoreMax);
   }
+
   return where;
 };
 
@@ -92,25 +139,43 @@ const mapCreateInput = (body) => ({
 
 const mapUpdateInput = (body) => {
   const out = {};
+
   for (const [key, value] of Object.entries(body)) {
     if (value === undefined) continue;
-    if (key === "name") out.name = String(value).trim();
-    else if (key === "email") out.email = String(value).toLowerCase();
-    else if (["phone", "domain"].includes(key)) out[key] = value ? String(value).trim().toLowerCase() : null;
-    else if (key === "assignedToId") out.assignedToId = value ? Number(value) : null;
-    else out[key] = value;
+
+    if (key === "name") {
+      out.name = String(value).trim();
+    } else if (key === "email") {
+      out.email = String(value).toLowerCase();
+    } else if (["phone", "domain"].includes(key)) {
+      out[key] = value
+        ? String(value).trim().toLowerCase()
+        : null;
+    } else if (key === "assignedToId") {
+      out.assignedToId = value ? Number(value) : null;
+    } else {
+      out[key] = value;
+    }
   }
+
   return out;
 };
 
 const createLead = asyncHandler(async (req, res) => {
   const email = req.body.email.toLowerCase();
-  const existingLead = await prisma.lead.findUnique({ where: { email } });
+
+  const existingLead = await prisma.lead.findUnique({
+    where: { email },
+  });
+
   if (existingLead) {
     if (existingLead.orgId === req.orgId) {
       return response.success(res, existingLead);
     } else {
-      throw new AppError("A lead with this email already exists in another workspace.", 400);
+      throw new AppError(
+        "A lead with this email already exists in another workspace.",
+        400
+      );
     }
   }
 
@@ -123,9 +188,11 @@ const createLead = asyncHandler(async (req, res) => {
     include: LEAD_INCLUDE,
   });
 
-  const updated = await prisma.lead.findUnique({ where: { id: lead.id }, include: LEAD_INCLUDE });
+  const updated = await prisma.lead.findUnique({
+    where: { id: lead.id },
+    include: LEAD_INCLUDE,
+  });
 
-  // Safe background campaign enrollment
   await safeEnrollLead(updated, req.orgId, req.user.id);
 
   dispatchNotification({
@@ -146,7 +213,12 @@ const createLead = asyncHandler(async (req, res) => {
     title: `${req.user.name} created this lead`,
   }).catch(console.error);
 
-  incrementUsage({ userId: req.user.id, orgId: req.orgId, resource: "leads" }).catch(console.error);
+  incrementUsage({
+    userId: req.user.id,
+    orgId: req.orgId,
+    resource: "leads",
+  }).catch(console.error);
+
   recordAudit({
     userId: req.user.id,
     orgId: req.orgId,
@@ -155,36 +227,81 @@ const createLead = asyncHandler(async (req, res) => {
     entityId: lead.id,
   }).catch(console.error);
 
-  await publish({ orgId: req.orgId, event: "LEAD_CREATED", payload: { leadId: lead.id, name: lead.name } });
+  await publish({
+    orgId: req.orgId,
+    event: "LEAD_CREATED",
+    payload: { leadId: lead.id, name: lead.name },
+  });
+
   return response.created(res, updated);
 });
 
 const getLeads = asyncHandler(async (req, res) => {
-  const { page, limit, search, status, source, sortBy, order, tagId, assigneeId, scoreMin, scoreMax, suppressed } = req.query;
-  const where = { orgId: req.orgId, ...buildLeadWhere({ search, status, source, tagId, assigneeId, scoreMin, scoreMax }) };
+  const {
+    page,
+    limit,
+    search,
+    status,
+    source,
+    sortBy,
+    order,
+    tagId,
+    assigneeId,
+    scoreMin,
+    scoreMax,
+    suppressed,
+  } = req.query;
+
+  const where = {
+    orgId: req.orgId,
+    ...buildLeadWhere({
+      search,
+      status,
+      source,
+      tagId,
+      assigneeId,
+      scoreMin,
+      scoreMax,
+    }),
+  };
 
   const orgSuppressions = await prisma.suppression.findMany({
     where: { orgId: req.orgId },
     select: { email: true, reason: true, createdAt: true },
   });
-  const suppressionMap = new Map(orgSuppressions.map((item) => [item.email.toLowerCase(), item]));
+
+  const suppressionMap = new Map(
+    orgSuppressions.map((item) => [item.email.toLowerCase(), item])
+  );
+
   const suppressedEmails = [...suppressionMap.keys()];
 
   if (suppressed === "true" || suppressed === true) {
     const orClauses = [{ doNotContact: true }];
+
     if (suppressedEmails.length) {
-      orClauses.push({ email: { in: suppressedEmails, mode: "insensitive" } });
+      orClauses.push({
+        email: { in: suppressedEmails, mode: "insensitive" },
+      });
     }
+
     where.AND = [...(where.AND || []), { OR: orClauses }];
   } else if (suppressed === "false" || suppressed === false) {
     const andClauses = [{ doNotContact: false }];
+
     if (suppressedEmails.length) {
-      andClauses.push({ NOT: { email: { in: suppressedEmails, mode: "insensitive" } } });
+      andClauses.push({
+        NOT: {
+          email: { in: suppressedEmails, mode: "insensitive" },
+        },
+      });
     }
+
     where.AND = [...(where.AND || []), ...andClauses];
   }
 
   const skip = (page - 1) * limit;
+
   const [leads, total] = await Promise.all([
     prisma.lead.findMany({
       where,
@@ -197,12 +314,16 @@ const getLeads = asyncHandler(async (req, res) => {
   ]);
 
   const enrichedLeads = leads.map((lead) => {
-    const sup = suppressionMap.get(String(lead.email || "").toLowerCase()) || null;
+    const sup =
+      suppressionMap.get(String(lead.email || "").toLowerCase()) || null;
+
     const isSuppressed = Boolean(sup || lead.doNotContact);
+
     return {
       ...lead,
       isSuppressed,
-      suppressionReason: sup?.reason || (lead.doNotContact ? "MANUAL_DNC" : null),
+      suppressionReason:
+        sup?.reason || (lead.doNotContact ? "MANUAL_DNC" : null),
       suppression: sup,
     };
   });
@@ -212,26 +333,42 @@ const getLeads = asyncHandler(async (req, res) => {
 
 const getLeadById = asyncHandler(async (req, res) => {
   const lead = await prisma.lead.findFirst({
-    where: { id: Number(req.params.id), orgId: req.orgId },
+    where: {
+      id: Number(req.params.id),
+      orgId: req.orgId,
+    },
     include: {
       ...LEAD_INCLUDE,
       notes: {
         orderBy: { createdAt: "desc" },
         take: 10,
-        include: { user: { select: { id: true, name: true, email: true } } },
+        include: {
+          user: {
+            select: { id: true, name: true, email: true },
+          },
+        },
       },
       tasks: {
         orderBy: { createdAt: "desc" },
         take: 10,
-        include: { user: { select: { id: true, name: true, email: true } } },
+        include: {
+          user: {
+            select: { id: true, name: true, email: true },
+          },
+        },
       },
       activities: {
         orderBy: { createdAt: "desc" },
         take: 20,
-        include: { user: { select: { id: true, name: true, email: true } } },
+        include: {
+          user: {
+            select: { id: true, name: true, email: true },
+          },
+        },
       },
     },
   });
+
   if (!lead) throw new AppError("Lead not found.", 404);
 
   const replyEvents = await prisma.emailEvent.findMany({
@@ -243,6 +380,7 @@ const getLeadById = asyncHandler(async (req, res) => {
     orderBy: { createdAt: "desc" },
     take: 10,
   });
+
   const latestSent = await prisma.emailEvent.findFirst({
     where: {
       orgId: req.orgId,
@@ -258,23 +396,35 @@ const getLeadById = asyncHandler(async (req, res) => {
   });
 
   const suppression = lead.email
-    ? await prisma.suppression.findUnique({
-        where: {
-          orgId_email: {
-            orgId: Number(req.orgId),
-            email: lead.email.toLowerCase(),
+    ? await prisma.suppression
+        .findUnique({
+          where: {
+            orgId_email: {
+              orgId: Number(req.orgId),
+              email: lead.email.toLowerCase(),
+            },
           },
-        },
-        select: { id: true, email: true, reason: true, createdAt: true },
-      }).catch(() => null)
+          select: {
+            id: true,
+            email: true,
+            reason: true,
+            createdAt: true,
+          },
+        })
+        .catch(() => null)
     : null;
 
-  const enrichment = lead.scoreDetails?.enrichment || lead.engagement?.enrichment || null;
+  const enrichment =
+    lead.scoreDetails?.enrichment ||
+    lead.engagement?.enrichment ||
+    null;
 
   return response.success(res, {
     ...lead,
     isSuppressed: Boolean(suppression || lead.doNotContact),
-    suppressionReason: suppression?.reason || (lead.doNotContact ? "MANUAL_DNC" : null),
+    suppressionReason:
+      suppression?.reason ||
+      (lead.doNotContact ? "MANUAL_DNC" : null),
     suppression,
     enrichment,
     nextBestAction,
@@ -288,116 +438,94 @@ const getLeadById = asyncHandler(async (req, res) => {
   });
 });
 
+// Background lead enrichment
 const enrichLead = asyncHandler(async (req, res) => {
   const leadId = Number(req.params.id);
+
   const lead = await prisma.lead.findFirst({
-    where: { id: leadId, orgId: req.orgId },
+    where: {
+      id: leadId,
+      orgId: req.orgId,
+    },
   });
 
   if (!lead) {
     throw new AppError("Lead not found.", 404);
   }
 
-  // Credit guard: stop before any external service is called.
-  const { enrichDailyLimit, enrichUsedToday } = require("./integrationController");
+  // Check the organization's daily enrichment limit.
+  const {
+    enrichDailyLimit,
+    enrichUsedToday,
+  } = require("./integrationController");
+
   const dailyLimit = enrichDailyLimit();
-  if (dailyLimit > 0 && (await enrichUsedToday(req.orgId)) >= dailyLimit) {
-    throw new AppError(`Daily enrichment limit reached (${dailyLimit} per day). Try again tomorrow or ask an admin to raise ENRICH_DAILY_LIMIT.`, 429);
+
+  if (
+    dailyLimit > 0 &&
+    (await enrichUsedToday(req.orgId)) >= dailyLimit
+  ) {
+    throw new AppError(
+      `Daily enrichment limit reached (${dailyLimit} per day). Try again tomorrow.`,
+      429
+    );
   }
 
-  const { fieldUpdates, enrichmentPayload } = await leadEnrichmentService.enrichLeadRecord(lead);
-
-  const existingScoreDetails =
-    lead.scoreDetails && typeof lead.scoreDetails === "object" && !Array.isArray(lead.scoreDetails)
-      ? lead.scoreDetails
-      : {};
-
-  const existingEngagement =
-    lead.engagement && typeof lead.engagement === "object" && !Array.isArray(lead.engagement)
-      ? lead.engagement
-      : {};
-
-  const updatedScoreDetails = {
-    ...existingScoreDetails,
-    enrichment: enrichmentPayload,
-  };
-
-  const updatedEngagement = {
-    ...existingEngagement,
-    lastEnrichedAt: enrichmentPayload.enrichedAt,
-  };
-
-  const updatedLead = await prisma.lead.update({
-    where: { id: lead.id },
+  // Create a persistent background job.
+  const enrichmentJob = await prisma.leadEnrichmentJob.create({
     data: {
-      ...fieldUpdates,
-      scoreDetails: updatedScoreDetails,
-      engagement: updatedEngagement,
-    },
-    include: {
-      ...LEAD_INCLUDE,
-      notes: {
-        orderBy: { createdAt: "desc" },
-        take: 10,
-        include: { user: { select: { id: true, name: true, email: true } } },
-      },
-      tasks: {
-        orderBy: { createdAt: "desc" },
-        take: 10,
-        include: { user: { select: { id: true, name: true, email: true } } },
-      },
-      activities: {
-        orderBy: { createdAt: "desc" },
-        take: 20,
-        include: { user: { select: { id: true, name: true, email: true } } },
-      },
+      leadId: lead.id,
+      orgId: req.orgId,
+      userId: req.user.id,
+      status: "QUEUED",
+      progress: 0,
     },
   });
 
-  const appliedCount = Object.keys(fieldUpdates).length;
-  recordActivity({
-    leadId: lead.id,
-    userId: req.user.id,
-    orgId: req.orgId,
-    type: "UPDATED",
-    title: `${req.user.name} enriched lead intelligence`,
-    body: appliedCount > 0
-      ? `Updated ${appliedCount} field${appliedCount > 1 ? "s" : ""} (${Object.keys(fieldUpdates).join(", ")}). Mail deliverability: ${enrichmentPayload.verification.emailDeliverability}.`
-      : `Verified domain and email deliverability: ${enrichmentPayload.verification.emailDeliverability}.`,
-    metadata: {
-      enrichment: {
-        status: enrichmentPayload.status,
-        sources: enrichmentPayload.sources,
-        verification: enrichmentPayload.verification,
+  try {
+    const queueJob = await enqueueLeadEnrichmentJob(enrichmentJob.id);
+
+    return response.success(
+      res,
+      {
+        jobId: enrichmentJob.id,
+        queueJobId: queueJob.id,
+        leadId: lead.id,
+        status: "QUEUED",
+        progress: 0,
+        message: "Lead enrichment started in the background.",
       },
-    },
-  }).catch(console.error);
+      null,
+      202
+    );
+  } catch (error) {
+    await prisma.leadEnrichmentJob.update({
+      where: { id: enrichmentJob.id },
+      data: {
+        status: "FAILED",
+        error: error.message,
+      },
+    });
 
-  incrementUsage({ userId: req.user.id, orgId: req.orgId, resource: "searches" }).catch(console.error);
-  recordAudit({
-    userId: req.user.id,
-    orgId: req.orgId,
-    action: "lead.enrich",
-    entityType: "Lead",
-    entityId: lead.id,
-    metadata: {
-      appliedFields: Object.keys(fieldUpdates),
-      mailProvider: enrichmentPayload.verification.mailProvider,
-    },
-  }).catch(console.error);
-  publish({ orgId: req.orgId, event: "LEAD_UPDATED", payload: { leadId: lead.id, action: "enriched" } }).catch(console.error);
-
-  return response.success(res, {
-    ...updatedLead,
-    enrichment: enrichmentPayload,
-  });
+    throw new AppError(
+      "Unable to start lead enrichment. Please try again.",
+      503
+    );
+  }
 });
 
 const updateLead = asyncHandler(async (req, res) => {
-  const before = await prisma.lead.findFirst({ where: { id: Number(req.params.id), orgId: req.orgId } });
+  const before = await prisma.lead.findFirst({
+    where: {
+      id: Number(req.params.id),
+      orgId: req.orgId,
+    },
+  });
+
   if (!before) throw new AppError("Lead not found.", 404);
 
   const data = mapUpdateInput(req.body);
+
   const lead = await prisma.lead.update({
     where: { id: before.id },
     data,
@@ -405,6 +533,7 @@ const updateLead = asyncHandler(async (req, res) => {
   });
 
   const changes = diffLead(before, lead);
+
   if (changes.length) {
     recordActivity({
       leadId: lead.id,
@@ -416,6 +545,7 @@ const updateLead = asyncHandler(async (req, res) => {
       metadata: { changes },
     }).catch(console.error);
   }
+
   if (req.body.status && before.status !== lead.status) {
     recordActivity({
       leadId: lead.id,
@@ -423,27 +553,42 @@ const updateLead = asyncHandler(async (req, res) => {
       orgId: req.orgId,
       type: "STATUS_CHANGED",
       title: `Status: ${before.status} → ${lead.status}`,
-      metadata: { from: before.status, to: lead.status },
+      metadata: {
+        from: before.status,
+        to: lead.status,
+      },
     }).catch(console.error);
+
     publish({
       orgId: req.orgId,
       event: "LEAD_STATUS_CHANGED",
-      payload: { leadId: lead.id, from: before.status, to: lead.status },
+      payload: {
+        leadId: lead.id,
+        from: before.status,
+        to: lead.status,
+      },
     }).catch(console.error);
   }
-  if (req.body.assignedToId !== undefined && before.assignedToId !== lead.assignedToId) {
+
+  if (
+    req.body.assignedToId !== undefined &&
+    before.assignedToId !== lead.assignedToId
+  ) {
     recordActivity({
       leadId: lead.id,
       userId: req.user.id,
       orgId: req.orgId,
       type: "ASSIGNED",
-      title: lead.assignedToId ? `Assigned to user #${lead.assignedToId}` : "Unassigned",
+      title: lead.assignedToId
+        ? `Assigned to user #${lead.assignedToId}`
+        : "Unassigned",
     }).catch(console.error);
   }
 
   const scoreNeedsRefresh = changes.some((c) =>
     ["engagement", "source"].includes(c.field)
   );
+
   if (scoreNeedsRefresh) {
     try {
       await updateLeadScore(lead.id);
@@ -458,12 +603,22 @@ const updateLead = asyncHandler(async (req, res) => {
     action: "lead.update",
     entityType: "Lead",
     entityId: lead.id,
-    metadata: { fields: changes.map((c) => c.field) },
+    metadata: {
+      fields: changes.map((c) => c.field),
+    },
   }).catch(console.error);
-  publish({ orgId: req.orgId, event: "LEAD_UPDATED", payload: { leadId: lead.id } }).catch(console.error);
+
+  publish({
+    orgId: req.orgId,
+    event: "LEAD_UPDATED",
+    payload: { leadId: lead.id },
+  }).catch(console.error);
 
   if (changes.length > 0) {
-    const targetUserId = lead.assignedToId ? lead.assignedToId : req.user.id;
+    const targetUserId = lead.assignedToId
+      ? lead.assignedToId
+      : req.user.id;
+
     if (targetUserId !== req.user.id || !lead.assignedToId) {
       dispatchNotification({
         userId: targetUserId,
@@ -472,23 +627,39 @@ const updateLead = asyncHandler(async (req, res) => {
         category: "lead",
         message: `Lead ${lead.name} was updated by ${req.user.name}.`,
         link: `/app/leads/${lead.id}`,
-        metadata: { leadId: lead.id, leadName: lead.name, changes: changes.map(c => c.field) },
+        metadata: {
+          leadId: lead.id,
+          leadName: lead.name,
+          changes: changes.map((c) => c.field),
+        },
       }).catch(console.error);
     }
   }
 
-  const refreshed = await prisma.lead.findUnique({ where: { id: lead.id }, include: LEAD_INCLUDE });
+  const refreshed = await prisma.lead.findUnique({
+    where: { id: lead.id },
+    include: LEAD_INCLUDE,
+  });
 
-  // Campaign re-enrollment is best-effort: a failure here must not fail the lead update.
   await safeEnrollLead(refreshed, req.orgId, req.user.id);
 
   return response.success(res, refreshed);
 });
 
 const deleteLead = asyncHandler(async (req, res) => {
-  const lead = await prisma.lead.findFirst({ where: { id: Number(req.params.id), orgId: req.orgId } });
+  const lead = await prisma.lead.findFirst({
+    where: {
+      id: Number(req.params.id),
+      orgId: req.orgId,
+    },
+  });
+
   if (!lead) throw new AppError("Lead not found.", 404);
-  await prisma.lead.delete({ where: { id: lead.id } });
+
+  await prisma.lead.delete({
+    where: { id: lead.id },
+  });
+
   recordAudit({
     userId: req.user.id,
     orgId: req.orgId,
@@ -497,7 +668,16 @@ const deleteLead = asyncHandler(async (req, res) => {
     entityId: lead.id,
     metadata: { name: lead.name },
   }).catch(console.error);
-  publish({ orgId: req.orgId, event: "LEAD_DELETED", payload: { leadId: lead.id, name: lead.name } }).catch(console.error);
+
+  publish({
+    orgId: req.orgId,
+    event: "LEAD_DELETED",
+    payload: {
+      leadId: lead.id,
+      name: lead.name,
+    },
+  }).catch(console.error);
+
   dispatchNotification({
     userId: req.user.id,
     orgId: req.orgId,
@@ -505,47 +685,87 @@ const deleteLead = asyncHandler(async (req, res) => {
     category: "lead",
     message: `Lead ${lead.name} was deleted.`,
     link: "/app/leads",
-    metadata: { leadId: lead.id, leadName: lead.name },
+    metadata: {
+      leadId: lead.id,
+      leadName: lead.name,
+    },
   }).catch(console.error);
-  return response.success(res, { message: "Lead deleted." });
+
+  return response.success(res, {
+    message: "Lead deleted.",
+  });
 });
 
 const bulkUpdate = asyncHandler(async (req, res) => {
   const { ids, status, assignedToId, tagId, removeTagId } = req.body;
-  if (!Array.isArray(ids) || !ids.length) throw new AppError("ids must be a non-empty array.", 400);
-  const numericIds = ids.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+
+  if (!Array.isArray(ids) || !ids.length) {
+    throw new AppError("ids must be a non-empty array.", 400);
+  }
+
+  const numericIds = ids
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0);
+
   const orgLeads = await prisma.lead.findMany({
-    where: { id: { in: numericIds }, orgId: req.orgId },
+    where: {
+      id: { in: numericIds },
+      orgId: req.orgId,
+    },
     select: { id: true },
   });
+
   const scopedIds = orgLeads.map((l) => l.id);
   const data = {};
+
   if (status) data.status = status;
-  if (assignedToId !== undefined) data.assignedToId = assignedToId ? Number(assignedToId) : null;
+
+  if (assignedToId !== undefined) {
+    data.assignedToId = assignedToId
+      ? Number(assignedToId)
+      : null;
+  }
+
   const result = Object.keys(data).length
     ? await prisma.lead.updateMany({
-        where: { id: { in: scopedIds }, orgId: req.orgId },
+        where: {
+          id: { in: scopedIds },
+          orgId: req.orgId,
+        },
         data,
       })
     : { count: scopedIds.length };
+
   if (tagId && scopedIds.length) {
     await prisma.leadTag.createMany({
-      data: scopedIds.map((id) => ({ leadId: id, tagId: Number(tagId) })),
+      data: scopedIds.map((id) => ({
+        leadId: id,
+        tagId: Number(tagId),
+      })),
       skipDuplicates: true,
     });
   }
+
   if (removeTagId && scopedIds.length) {
     await prisma.leadTag.deleteMany({
-      where: { leadId: { in: scopedIds }, tagId: Number(removeTagId) },
+      where: {
+        leadId: { in: scopedIds },
+        tagId: Number(removeTagId),
+      },
     });
   }
 
   const updatedLeads = await prisma.lead.findMany({
-    where: { id: { in: ids.map(Number) }, orgId: req.orgId },
-    select: { id: true, email: true },
+    where: {
+      id: { in: ids.map(Number) },
+      orgId: req.orgId,
+    },
+    select: {
+      id: true,
+      email: true,
+    },
   });
 
-  // Best-effort as well: one failed enrollment must not turn a successful bulk update into a 500.
   await Promise.allSettled(
     updatedLeads.map((lead) =>
       safeEnrollLead(lead, req.orgId, req.user.id)
@@ -557,17 +777,33 @@ const bulkUpdate = asyncHandler(async (req, res) => {
     orgId: req.orgId,
     action: "lead.bulk_update",
     entityType: "Lead",
-    metadata: { count: result.count, status, assignedToId, tagId },
+    metadata: {
+      count: result.count,
+      status,
+      assignedToId,
+      tagId,
+    },
   });
-  return response.success(res, { updated: result.count });
+
+  return response.success(res, {
+    updated: result.count,
+  });
 });
 
 const bulkDelete = asyncHandler(async (req, res) => {
   const { ids } = req.body;
-  if (!Array.isArray(ids) || !ids.length) throw new AppError("ids must be a non-empty array.", 400);
+
+  if (!Array.isArray(ids) || !ids.length) {
+    throw new AppError("ids must be a non-empty array.", 400);
+  }
+
   const result = await prisma.lead.deleteMany({
-    where: { id: { in: ids.map(Number) }, orgId: req.orgId },
+    where: {
+      id: { in: ids.map(Number) },
+      orgId: req.orgId,
+    },
   });
+
   await recordAudit({
     userId: req.user.id,
     orgId: req.orgId,
@@ -575,14 +811,34 @@ const bulkDelete = asyncHandler(async (req, res) => {
     entityType: "Lead",
     metadata: { count: result.count },
   });
-  return response.success(res, { deleted: result.count });
+
+  return response.success(res, {
+    deleted: result.count,
+  });
 });
 
 const stats = asyncHandler(async (req, res) => {
   const orgId = req.orgId;
-  const [byStatus, bySource, totals, recentLeads, topScored] = await Promise.all([
-    prisma.lead.groupBy({ by: ["status"], where: { orgId }, _count: { status: true } }),
-    prisma.lead.groupBy({ by: ["source"], where: { orgId }, _count: { source: true } }),
+
+  const [
+    byStatus,
+    bySource,
+    totals,
+    recentLeads,
+    topScored,
+  ] = await Promise.all([
+    prisma.lead.groupBy({
+      by: ["status"],
+      where: { orgId },
+      _count: { status: true },
+    }),
+
+    prisma.lead.groupBy({
+      by: ["source"],
+      where: { orgId },
+      _count: { source: true },
+    }),
+
     prisma.lead.aggregate({
       where: { orgId },
       _avg: { score: true },
@@ -590,19 +846,35 @@ const stats = asyncHandler(async (req, res) => {
       _min: { score: true },
       _count: { _all: true },
     }),
+
     prisma.lead.findMany({
       where: { orgId },
       orderBy: { createdAt: "desc" },
       take: 5,
-      select: { id: true, name: true, email: true, status: true, score: true, createdAt: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        status: true,
+        score: true,
+        createdAt: true,
+      },
     }),
+
     prisma.lead.findMany({
       where: { orgId },
       orderBy: { score: "desc" },
       take: 5,
-      select: { id: true, name: true, email: true, score: true, status: true },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        score: true,
+        status: true,
+      },
     }),
   ]);
+
   return response.success(res, {
     totals: {
       count: totals._count._all,
@@ -610,12 +882,19 @@ const stats = asyncHandler(async (req, res) => {
       maxScore: totals._max.score || 0,
       minScore: totals._min.score || 0,
     },
-    byStatus: byStatus.map((b) => ({ status: b.status, count: b._count.status })),
-    bySource: bySource.map((b) => ({ source: b.source, count: b._count.source })),
+    byStatus: byStatus.map((b) => ({
+      status: b.status,
+      count: b._count.status,
+    })),
+    bySource: bySource.map((b) => ({
+      source: b.source,
+      count: b._count.source,
+    })),
     recentLeads,
     topScored,
   });
 });
+
 const analyzeLeadReply = asyncHandler(async (req, res) => {
   const leadId = Number(req.params.id);
   const replyBody = req.body?.body;
@@ -631,11 +910,17 @@ const analyzeLeadReply = asyncHandler(async (req, res) => {
   const trimmedReplyBody = replyBody.trim();
 
   if (trimmedReplyBody.length > 5000) {
-    throw new AppError("Reply must be 5,000 characters or fewer.", 400);
+    throw new AppError(
+      "Reply must be 5,000 characters or fewer.",
+      400
+    );
   }
 
   const lead = await prisma.lead.findFirst({
-    where: { id: leadId, orgId: req.orgId },
+    where: {
+      id: leadId,
+      orgId: req.orgId,
+    },
   });
 
   if (!lead) {
@@ -669,11 +954,54 @@ const analyzeLeadReply = asyncHandler(async (req, res) => {
     ...analysis,
   });
 });
+
+const getLeadEnrichmentJob = asyncHandler(async (req, res) => {
+  const leadId = Number(req.params.id);
+  const jobId = Number(req.params.jobId);
+
+  if (
+    !Number.isInteger(leadId) ||
+    leadId <= 0 ||
+    !Number.isInteger(jobId) ||
+    jobId <= 0
+  ) {
+    throw new AppError("Invalid enrichment job ID.", 400);
+  }
+
+  const job = await prisma.leadEnrichmentJob.findFirst({
+    where: {
+      id: jobId,
+      leadId,
+      orgId: req.orgId,
+    },
+  });
+
+  if (!job) {
+    throw new AppError("Enrichment job not found.", 404);
+  }
+
+  return response.success(res, {
+    jobId: job.id,
+    leadId: job.leadId,
+    status: job.status,
+    progress: job.progress,
+    result: job.result,
+    error:
+      job.status === "FAILED"
+        ? "Lead enrichment failed. Please try again."
+        : null,
+    createdAt: job.createdAt,
+    startedAt: job.startedAt,
+    completedAt: job.completedAt,
+  });
+});
+
 module.exports = {
   createLead,
   getLeads,
   getLeadById,
   enrichLead,
+  getLeadEnrichmentJob,
   updateLead,
   deleteLead,
   bulkUpdate,
