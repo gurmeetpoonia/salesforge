@@ -1,4 +1,5 @@
 const { prisma } = require("../config/postgres");
+const { checkCampaignSendEligibility } = require("./suppressionService");
 const DEFAULT_CAMPAIGN_NAME = "Auto Welcome Campaign";
 
 const DEFAULT_SUBJECT = "Welcome, {{first_name}}!";
@@ -271,6 +272,31 @@ const reconcileLeadWithActiveCampaigns = async (leadId, orgId, userId) => {
     return { enrolled: 0, paused: 0, campaignsChecked: 0 };
   }
 
+  const eligibility = await checkCampaignSendEligibility({
+    orgId,
+    email: lead.email,
+    leadId: lead.id,
+    lead,
+    freshLeadCheck: false,
+  });
+
+  if (!eligibility.eligible) {
+    if (prisma.sequenceEnrollment?.updateMany) {
+      await prisma.sequenceEnrollment.updateMany({
+        where: {
+          leadId: lead.id,
+          status: { in: ["ACTIVE", "PAUSED"] },
+          sequence: { orgId: Number(orgId) },
+        },
+        data: {
+          status: eligibility.enrollmentStatus || "STOPPED",
+          nextRunAt: null,
+        },
+      });
+    }
+    return { enrolled: 0, paused: 0, campaignsChecked: 0, skipped: true, reason: eligibility.reason };
+  }
+
   const campaigns = await prisma.workflow.findMany({
     where: {
       orgId,
@@ -379,6 +405,24 @@ const reconcileCampaignAudience = async (campaignId, orgId, userId) => {
     const existing = await prisma.sequenceEnrollment.findUnique({
       where: { sequenceId_leadId: { sequenceId: sequence.id, leadId: lead.id } },
     });
+
+    const eligibility = await checkCampaignSendEligibility({
+      orgId,
+      email: lead.email,
+      leadId: lead.id,
+      lead,
+      freshLeadCheck: true,
+    });
+
+    if (!eligibility.eligible) {
+      if (existing && ["ACTIVE", "PAUSED"].includes(existing.status)) {
+        await prisma.sequenceEnrollment.update({
+          where: { id: existing.id },
+          data: { status: eligibility.enrollmentStatus || "STOPPED", nextRunAt: null },
+        });
+      }
+      continue;
+    }
 
     if (!existing) {
       await prisma.sequenceEnrollment.create({

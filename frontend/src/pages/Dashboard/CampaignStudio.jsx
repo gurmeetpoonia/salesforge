@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { campaignService, tagService, savedSearchService, leadService } from "@/services";
 import { UptoButton } from "@/components/UI/UptoHooks";
 import {
@@ -19,6 +19,12 @@ import {
 import { toast } from "sonner";
 import { scoreDraftMail, rankDrafts, displayScore } from "../../utils/scoreDraftMail";
 import DraftScoreBreakdown from "../../components/campaign/DraftScoreBreakdown";
+import CampaignSchedulePicker, {
+  computeScheduledDateTime,
+  formatSlotBadge,
+  getDefaultSlotDate,
+  getLocalDateTimeString,
+} from "../../components/campaign/CampaignSchedulePicker";
 import { cleanMailText } from "../../utils/mailText";
 import { normalizeDestinationUrl, promptNeedsLink, splitTextWithLinks } from "../../utils/draftLinks";
 
@@ -165,6 +171,8 @@ export default function CampaignStudio({
   const [newTagName, setNewTagName] = useState("");
   const [creatingTag, setCreatingTag] = useState(false);
 
+  const [scheduleSlot, setScheduleSlot] = useState("morning");
+  const [scheduleDate, setScheduleDate] = useState(() => getDefaultSlotDate("morning"));
   const [schedule, setSchedule] = useState(() => getLocalOneMinuteAhead());
 
   const [tone, setTone] = useState("professional");
@@ -263,8 +271,26 @@ export default function CampaignStudio({
   }, []);
 
   useEffect(() => {
-    if (step === 2 && (!schedule || new Date(schedule) <= new Date())) {
-      setSchedule(getLocalOneMinuteAhead());
+    if (step !== 2) return;
+    if (scheduleSlot === "custom") {
+      if (!schedule || new Date(schedule) <= new Date()) {
+        setSchedule(getLocalOneMinuteAhead());
+      }
+      return;
+    }
+    const resolved = computeScheduledDateTime({
+      scheduleSlot,
+      scheduleDate,
+      exactSchedule: schedule,
+    });
+    if (!resolved || resolved.getTime() <= Date.now()) {
+      const nextDate = getDefaultSlotDate(scheduleSlot);
+      setScheduleDate(nextDate);
+      const nextResolved = computeScheduledDateTime({
+        scheduleSlot,
+        scheduleDate: nextDate,
+      });
+      if (nextResolved) setSchedule(getLocalDateTimeString(nextResolved));
     }
   }, [step]);
 
@@ -596,10 +622,19 @@ export default function CampaignStudio({
       );
     }
 
-    if (!schedule) {
-      return toast.error("Choose a scheduled date & time");
+    const resolvedWhen = computeScheduledDateTime({
+      scheduleSlot,
+      scheduleDate,
+      exactSchedule: schedule,
+    });
+    if (!resolvedWhen || Number.isNaN(resolvedWhen.getTime())) {
+      return toast.error(
+        scheduleSlot === "custom"
+          ? "Choose a scheduled date & time"
+          : "Choose a send date for the selected time slot",
+      );
     }
-    if (new Date(schedule) <= new Date()) {
+    if (resolvedWhen.getTime() <= Date.now()) {
       return toast.error(
         "Choose a future schedule date and time (at least 1 minute ahead)",
       );
@@ -626,7 +661,10 @@ export default function CampaignStudio({
           .filter(Boolean)
           .join(" "),
         audience,
-        schedule: new Date(schedule).toISOString(),
+        schedule: resolvedWhen.toISOString(),
+        scheduleSlot,
+        scheduleDate: scheduleSlot === "custom" ? undefined : scheduleDate,
+        timezoneOffsetMinutes: resolvedWhen.getTimezoneOffset(),
         type: "email",
         // The approved draft is stored with the campaign so exactly this email (and its link) is sent.
         content: [
@@ -639,7 +677,8 @@ export default function CampaignStudio({
         steps: [
           {
             day: 0,
-            time: new Date(schedule).toTimeString().slice(0, 5),
+            time: resolvedWhen.toTimeString().slice(0, 5),
+            scheduleSlot,
             subject: chosenVariant?.subject,
             body: cleanMailText(chosenVariant?.body),
           },
@@ -1431,7 +1470,7 @@ export default function CampaignStudio({
                       {count === null ? "Not scanned" : count}
                     </p>
                     <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      Expected leads from preview.
+                      Eligible leads (suppressed/DNC excluded).
                     </p>
                   </div>
                   <div className={`${GLASS_CARD} p-4`}>
@@ -1456,13 +1495,17 @@ export default function CampaignStudio({
                   </div>
                 </div>
 
-                <div className="max-w-xs">
-                  <label className={labelClass}>Scheduled date & time</label>
-                  <input
-                    className={`${inputClass} mt-1`}
-                    type="datetime-local"
-                    value={schedule}
-                    onChange={(e) => setSchedule(e.target.value)}
+                <div className="max-w-2xl">
+                  <CampaignSchedulePicker
+                    label="Schedule send window"
+                    scheduleSlot={scheduleSlot}
+                    scheduleDate={scheduleDate}
+                    exactSchedule={schedule}
+                    onChange={({ scheduleSlot: nextSlot, scheduleDate: nextDate, exactSchedule: nextExact }) => {
+                      setScheduleSlot(nextSlot);
+                      setScheduleDate(nextDate);
+                      setSchedule(nextExact);
+                    }}
                   />
                 </div>
 
@@ -1499,7 +1542,24 @@ export default function CampaignStudio({
                     )}
                   </p>
                   <p>
-                    <b>Schedule:</b> {schedule || "Not set"}
+                    <b>Schedule:</b>{" "}
+                    {(() => {
+                      const resolved = computeScheduledDateTime({
+                        scheduleSlot,
+                        scheduleDate,
+                        exactSchedule: schedule,
+                      });
+                      const badge = formatSlotBadge(scheduleSlot);
+                      if (!resolved || Number.isNaN(resolved.getTime())) return "Not set";
+                      const formatted = resolved.toLocaleString(undefined, {
+                        weekday: "short",
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      });
+                      return badge ? `${badge} · ${formatted}` : formatted;
+                    })()}
                   </p>
                 </div>
 

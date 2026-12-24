@@ -8,6 +8,7 @@ const { cacheMiddleware } = require("../utils/cache");
 
 router.use(protect, tenantScope);
 
+router.get("/schedule-slots", ctrl.scheduleSlots);
 router.get("/metrics", ctrl.metrics);
 router.get("/optimization", ctrl.optimization);
 router.post("/audience-preview", ctrl.audiencePreview);

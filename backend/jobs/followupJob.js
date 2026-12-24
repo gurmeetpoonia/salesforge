@@ -1,6 +1,7 @@
 // Background jobs. All time-based work runs in a single scheduler with safety guards
 // so a slow iteration never overlaps the next one.
-const { getSuppression } = require("../services/suppressionService");
+const { checkCampaignSendEligibility } = require("../services/suppressionService");
+const { computeNextStepRunAt } = require("../utils/campaignSchedule");
 const cron = require("node-cron");
 const { prisma } = require("../config/postgres");
 const { AppError } = require("../middleware/errorHandler");
@@ -162,59 +163,21 @@ const tasks = {
             continue;
           }
 
-          // Check suppression list before every send (including queue retries)
-          const suppression = await getSuppression(enrollment.sequence.orgId, enrollment.email);
-          if (suppression) {
-            await prisma.sequenceEnrollment.update({
-              where: { id: enrollment.id },
-              data: {
-                status: suppression.reason === "BOUNCED" ? "BOUNCED" : "STOPPED",
-                nextRunAt: null,
-              },
-            });
-
-            logger.info("job.sequence.suppressed_skip", {
-              enrollmentId: enrollment.id,
-              orgId: enrollment.sequence.orgId,
-              email: enrollment.email,
-              reason: suppression.reason,
-            });
-
-            continue;
-          }
-
-          if (enrollment.lead?.doNotContact) {
-            await prisma.sequenceEnrollment.update({
-              where: { id: enrollment.id },
-              data: { status: "STOPPED", nextRunAt: null },
-            });
-
-            logger.info("job.sequence.suppressed_skip", {
-              enrollmentId: enrollment.id,
-              orgId: enrollment.sequence.orgId,
-              email: enrollment.email,
-              reason: "MANUAL_DNC",
-            });
-
-            continue;
-          }
-
-          const stopEvent = await prisma.emailEvent.findFirst({
-            where: {
-              orgId: enrollment.sequence.orgId,
-              recipient: enrollment.email,
-              type: { in: ["BOUNCED", "REPLIED"] },
-            },
-            orderBy: { createdAt: "desc" },
+          // Re-check eligibility at the exact moment of sending (suppression list, DNC,
+          // unsubscribes, complaints, replies, and hard bounces occurring after scheduling).
+          // TODO(perf): This runs 3-4 per-enrollment queries inside the send loop so mid-batch
+          // changes are caught immediately. Acceptable at current scale; for larger batches,
+          // pre-batch with filterEligibleCampaignLeads before the loop.
+          const eligibility = await checkCampaignSendEligibility({
+            orgId: enrollment.sequence.orgId,
+            email: enrollment.email,
+            leadId: enrollment.leadId,
+            lead: enrollment.lead,
+            freshLeadCheck: true,
           });
 
-          const isSoftBounce =
-            stopEvent?.type === "BOUNCED" &&
-            ["soft", "transient"].includes(String(stopEvent.metadata?.bounceType || "").toLowerCase());
-
-          if (stopEvent && !isSoftBounce) {
-            const stopStatus = stopEvent.type === "BOUNCED" ? "BOUNCED" : "REPLIED";
-
+          if (!eligibility.eligible) {
+            const stopStatus = eligibility.enrollmentStatus || "STOPPED";
             await prisma.sequenceEnrollment.update({
               where: { id: enrollment.id },
               data: {
@@ -223,10 +186,12 @@ const tasks = {
               },
             });
 
-            logger.info("job.sequence.stopped", {
+            logger.info("job.sequence.eligibility_skip", {
               enrollmentId: enrollment.id,
+              orgId: enrollment.sequence.orgId,
               email: enrollment.email,
-              reason: stopEvent.type,
+              reason: eligibility.reason,
+              status: stopStatus,
             });
 
             continue;
@@ -359,27 +324,12 @@ const tasks = {
               },
             });
           } else {
-            const nextRunAt = new Date(
-              enrollment.startedAt.getTime() +
-                nextStep.day * 24 * 60 * 60 * 1000
-            );
-
-            if (nextStep.time) {
-              const [hours, minutes] = String(nextStep.time)
-                .split(":")
-                .map(Number);
-
-              if (
-                Number.isInteger(hours) &&
-                Number.isInteger(minutes) &&
-                hours >= 0 &&
-                hours <= 23 &&
-                minutes >= 0 &&
-                minutes <= 59
-              ) {
-                nextRunAt.setHours(hours, minutes, 0, 0);
-              }
-            }
+            const nextRunAt = computeNextStepRunAt({
+              startedAt: enrollment.startedAt,
+              step: nextStep,
+              fallbackSlot: campaign.conditions?.scheduleSlot,
+              timezoneOffsetMinutes: campaign.conditions?.timezoneOffsetMinutes,
+            });
 
             await prisma.sequenceEnrollment.update({
               where: { id: enrollment.id },
@@ -657,4 +607,4 @@ const start = () => {
   });
 };
 
-module.exports = { start, tasks };
+module.exports = { start, tasks, activateDueCampaigns, reconcileCompletedCampaigns };

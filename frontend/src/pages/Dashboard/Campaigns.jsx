@@ -1,4 +1,5 @@
-﻿// Marketing campaigns page.
+import CampaignSchedulePicker, { computeScheduledDateTime, detectSlotFromCampaign, formatSlotBadge, getDefaultSlotDate } from "../../components/campaign/CampaignSchedulePicker";
+// Marketing campaigns page.
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { campaignService, tagService, savedSearchService } from "@/services";
@@ -663,12 +664,14 @@ const Campaigns = () => {
     )}:${pad(date.getMinutes())}`;
   };
 
-  const [draft, setDraft] = useState({
+  const [draft, setDraft] = useState(() => ({
     name: "",
     audience: { type: "all" },
     schedule: "",
-    steps: [{ day: 0, subject: "", body: "", time: "10:00" }],
-  });
+    scheduleSlot: "morning",
+    scheduleDate: getDefaultSlotDate("morning"),
+    steps: [{ day: 0, subject: "", body: "", time: "09:00" }],
+  }));
 
   const loadMetaData = async () => {
     try {
@@ -864,7 +867,9 @@ const Campaigns = () => {
       name: "",
       audience: { type: "all" },
       schedule: "",
-      steps: [{ day: 0, subject: "", body: "", time: "10:00" }],
+      scheduleSlot: "morning",
+      scheduleDate: getDefaultSlotDate("morning"),
+      steps: [{ day: 0, subject: "", body: "", time: "09:00" }],
     });
   };
 
@@ -882,33 +887,44 @@ const Campaigns = () => {
       return;
     }
 
-    if (!draft.schedule) {
-      toast.error("Please select a campaign start date and time.");
-      return;
-    }
-
     try {
-      const full =
-        draft.schedule.length > 10
+      const slot = draft.scheduleSlot || "custom";
+      const exactCandidate =
+        (draft.schedule || "").length > 10
           ? draft.schedule
-          : `${draft.schedule}T${draft.steps?.[0]?.time || "10:00"}`;
-      const when = new Date(full);
-      if (Number.isNaN(when.getTime())) {
-        toast.error("Please enter a valid start date and time.");
+          : draft.schedule
+          ? `${draft.schedule}T${draft.steps?.[0]?.time || "10:00"}`
+          : "";
+      const when = computeScheduledDateTime({
+        scheduleSlot: slot,
+        scheduleDate: draft.scheduleDate,
+        exactSchedule: exactCandidate,
+      });
+      if (!when || Number.isNaN(when.getTime())) {
+        toast.error(
+          slot === "custom"
+            ? "Please select a campaign start date and time."
+            : "Please choose a valid send date for the selected time slot."
+        );
         return;
       }
       if (!editingId && when.getTime() < Date.now()) {
         toast.error("Start time must be in the future.");
         return;
       }
+      const pad = (n) => String(n).padStart(2, "0");
+      const hhmm = `${pad(when.getHours())}:${pad(when.getMinutes())}`;
       const steps = (draft.steps || []).map((st, i) =>
-        i === 0 ? { ...st, time: full.slice(11, 16) } : st
+        i === 0 ? { ...st, time: hhmm, scheduleSlot: slot } : st
       );
 
       const payload = {
         ...draft,
         steps,
         schedule: when.toISOString(),
+        scheduleSlot: slot,
+        scheduleDate: slot === "custom" ? undefined : draft.scheduleDate,
+        timezoneOffsetMinutes: when.getTimezoneOffset(),
       };
 
       if (editingId) {
@@ -1050,13 +1066,17 @@ const confirmDelete = async () => {
       }
     }
 
+    const editSlot = detectSlotFromCampaign(campaign);
+    const editLocal = toLocalDateTimeInput(campaign.conditions?.schedule);
     setDraft({
       name: campaign.name || "",
       audience,
-      schedule: toLocalDateTimeInput(campaign.conditions?.schedule),
+      schedule: editLocal,
+      scheduleSlot: editSlot,
+      scheduleDate: editLocal ? editLocal.slice(0, 10) : getDefaultSlotDate(editSlot),
       steps: campaign.conditions?.steps?.length
         ? campaign.conditions.steps
-        : [{ day: 0, subject: "", body: "", time: "10:00" }],
+        : [{ day: 0, subject: "", body: "", time: "09:00" }],
     });
 
     setShowCreate(true);
@@ -1509,6 +1529,11 @@ const confirmDelete = async () => {
                                         minute: "2-digit",
                                       })}
                                     </p>
+                                    {formatSlotBadge(c.conditions?.scheduleSlot) && (
+                                      <span className="mt-0.5 inline-flex items-center rounded-full border border-teal-500/20 bg-teal-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 dark:text-teal-300">
+                                        {formatSlotBadge(c.conditions.scheduleSlot)}
+                                      </span>
+                                    )}
                                     {isScheduledOnly && (
                                       <p className="text-[11px] text-blue-600 dark:text-blue-400">
                                         Next send window
@@ -1778,6 +1803,8 @@ const confirmDelete = async () => {
                                                   const st = l.enrollmentStatus || "SCHEDULED";
                                                   const failed =
                                                     st === "FAILED" || st === "BOUNCED";
+                                                  const skipped =
+                                                    st === "STOPPED" || st === "REPLIED";
                                                   const sent = (l.emailsSent || 0) > 0;
                                                   const failureReason = failed
                                                     ? l.error ||
@@ -1785,6 +1812,11 @@ const confirmDelete = async () => {
                                                       (st === "BOUNCED"
                                                         ? "Email bounced by recipient server"
                                                         : "Email delivery failed")
+                                                    : skipped
+                                                    ? l.skipReason ||
+                                                      (st === "REPLIED"
+                                                        ? "Lead replied — automated campaign emails stopped"
+                                                        : "Lead is unsubscribed or on the suppression / Do-Not-Contact list")
                                                     : "";
                                                   const stLabel =
                                                     {
@@ -1793,14 +1825,18 @@ const confirmDelete = async () => {
                                                       SCHEDULED: "Scheduled",
                                                       FAILED: "Failed",
                                                       BOUNCED: "Bounced",
+                                                      STOPPED: "Suppressed",
+                                                      REPLIED: "Replied",
                                                     }[st] || st;
                                                   const stCls =
                                                     st === "COMPLETED"
                                                       ? STATUS_STYLE.completed
                                                       : st === "ACTIVE"
                                                       ? STATUS_STYLE.running
-                                                      : failed
+                                                      : failed || st === "STOPPED"
                                                       ? STATUS_STYLE.stopped
+                                                      : st === "REPLIED"
+                                                      ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20"
                                                       : st === "SCHEDULED"
                                                       ? STATUS_STYLE.scheduled
                                                       : STATUS_STYLE.draft;
@@ -1849,6 +1885,8 @@ const confirmDelete = async () => {
                                                                     ? ` (${l.emailsSent})`
                                                                     : ""
                                                                 }`
+                                                              : skipped
+                                                              ? "Skipped"
                                                               : "Not sent"}
                                                           </span>
                                                         )}
@@ -2079,19 +2117,26 @@ const confirmDelete = async () => {
                 )}
               </div>
 
-              <UptoInput
-                label="Campaign Start Date & Time"
-                type="datetime-local"
-                min={editingId ? undefined : toLocalDateTimeInput(new Date())}
-                value={
+              <CampaignSchedulePicker
+                label="Campaign Send Time Slot"
+                scheduleSlot={draft.scheduleSlot || "custom"}
+                scheduleDate={draft.scheduleDate || ""}
+                exactSchedule={
                   (draft.schedule || "").length > 10
                     ? draft.schedule
                     : draft.schedule
-                    ? `${draft.schedule}T${draft.steps?.[0]?.time || "10:00"}`
+                    ? `${draft.schedule}T${draft.steps?.[0]?.time || "09:00"}`
                     : ""
                 }
-                onChange={(e) => setDraft({ ...draft, schedule: e.target.value })}
-                required
+                allowPast={Boolean(editingId)}
+                onChange={({ scheduleSlot: nextSlot, scheduleDate: nextDate, exactSchedule: nextExact }) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    scheduleSlot: nextSlot,
+                    scheduleDate: nextDate,
+                    schedule: nextExact,
+                  }))
+                }
               />
             </div>
 
