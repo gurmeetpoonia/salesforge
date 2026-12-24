@@ -211,6 +211,7 @@ const dispatchNotification = async ({
 };
 
 const markNotificationRead = async (id, userId) => {
+  if (!Number.isInteger(Number(id))) return null;
   const notification = await prisma.notification.findFirst({
     where: { id: Number(id), userId: Number(userId) },
   });
@@ -229,6 +230,7 @@ const markAllNotificationsRead = async (userId) => {
 };
 
 const deleteNotification = async (id, userId) => {
+  if (!Number.isInteger(Number(id))) return { count: 0 };
   return prisma.notification.deleteMany({
     where: { id: Number(id), userId: Number(userId) },
   });

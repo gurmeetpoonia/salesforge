@@ -5,7 +5,9 @@ const { createNotification, markNotificationRead, markAllNotificationsRead } = r
 const eventBus = require("../services/eventBus");
 
 const listNotifications = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 20, unreadOnly } = req.query;
+  const { unreadOnly } = req.query;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
   const where = { userId: req.user.id };
   if (unreadOnly === "true") where.is_read = false;
   const [items, total, unreadCount] = await Promise.all([
@@ -38,12 +40,16 @@ const broadcast = asyncHandler(async (req, res) => {
   // createNotification already publishes `notification.new` via SSE for each recipient.
   const { userIds = [req.user.id], type = "INFO", message, link = null, metadata = {} } = req.body;
   if (!message) return response.error(res, "message is required", 400);
+  const ids = Array.isArray(userIds) ? [...new Set(userIds.map(Number))] : [];
+  if (!ids.length || !ids.every(Number.isInteger)) return response.error(res, "userIds must be a list of user ids", 400);
+  const members = await prisma.user.count({ where: { id: { in: ids }, organizationId: req.orgId } });
+  if (members !== ids.length) return response.error(res, "You can only notify members of your organization.", 403);
   await Promise.all(
-    userIds.map((id) =>
+    ids.map((id) =>
       createNotification({ userId: Number(id), type, message, link, metadata }),
     ),
   );
-  return response.success(res, { sent: userIds.length });
+  return response.success(res, { sent: ids.length });
 });
 
 // ---------------------------------------------------------------------------
