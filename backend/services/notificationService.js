@@ -1,5 +1,5 @@
 const { prisma } = require("../config/postgres");
-const eventBus = require("./eventBus");
+const { storeInApp } = require("./activityNotifications");
 const pushService = require("./pushService");
 const emailService = require("./emailService");
 const { compileTemplate } = require("./emailTemplates");
@@ -11,6 +11,7 @@ const { compileTemplate } = require("./emailTemplates");
 // ---------------------------------------------------------------------------
 const createNotification = async ({
   userId,
+  orgId = null,
   type,
   message,
   link = null,
@@ -18,16 +19,7 @@ const createNotification = async ({
 }) => {
   if (!userId) return null;
 
-  const notification = await prisma.notification.create({
-    data: { userId, type, message, link, metadata },
-  });
-
-  // Fire SSE event so the NotificationBell updates in real time.
-  eventBus.publish(`user:${userId}`, {
-    event: "notification.new",
-    payload: { id: notification.id, type, message },
-    at: new Date().toISOString(),
-  });
+  const notification = await storeInApp(prisma, { userId, orgId, type, message, link, metadata });
 
   // Also send a push notification since this bypasses preferences
   pushService.sendPushNotification(userId, { title: type, body: message, icon: link })
@@ -106,7 +98,7 @@ const dispatchNotification = async ({
           ? [{ orgId: Number(orgId) }, { orgId: null }]
           : [{ orgId: null }],
       },
-      orderBy: { orgId: "desc" },
+      orderBy: { orgId: { sort: "desc", nulls: "last" } },
     });
 
     console.log(`[NotificationService] Preference Read: ${prefs.length} record(s) found for category "${categoryName}"`);
@@ -136,16 +128,9 @@ const dispatchNotification = async ({
   // 1. IN-APP NOTIFICATION
   let notification = null;
   if (inAppEnabled) {
-    notification = await prisma.notification.create({
-      data: { userId: Number(userId), type, message, link, metadata },
-    });
-
-    // Publish SSE event so the bell badge updates immediately.
-    eventBus.publish(`user:${userId}`, {
-      event: "notification.new",
-      payload: { id: notification.id, type, message, category },
-      at: new Date().toISOString(),
-    });
+    notification = await storeInApp(prisma, {
+      userId: Number(userId), orgId: orgId ?? null, type, message, link, metadata,
+    }, category);
   }
 
   // 2. PUSH NOTIFICATION
@@ -210,39 +195,39 @@ const dispatchNotification = async ({
   return notification;
 };
 
-const markNotificationRead = async (id, userId) => {
+// Keep legacy personal rows (created before orgId existed) accessible.
+const notificationScope = (userId, orgId) => ({
+  userId: Number(userId),
+  OR: orgId ? [{ orgId: Number(orgId) }, { orgId: null }] : [{ orgId: null }],
+});
+
+const markNotificationRead = async (id, userId, orgId) => {
   if (!Number.isInteger(Number(id))) return null;
-  const notification = await prisma.notification.findFirst({
-    where: { id: Number(id), userId: Number(userId) },
+  const where = { id: Number(id), ...notificationScope(userId, orgId) };
+  await prisma.notification.updateMany({
+    where: { ...where, is_read: false }, data: { is_read: true, readAt: new Date() },
   });
-  if (!notification) return null;
-  return prisma.notification.update({
-    where: { id: notification.id },
-    data: { is_read: true },
-  });
+  return prisma.notification.findFirst({ where });
 };
 
-const markAllNotificationsRead = async (userId) => {
-  return prisma.notification.updateMany({
-    where: { userId: Number(userId), is_read: false },
-    data: { is_read: true },
-  });
-};
+const markAllNotificationsRead = (userId, orgId) => prisma.notification.updateMany({
+  where: { ...notificationScope(userId, orgId), is_read: false },
+  data: { is_read: true, readAt: new Date() },
+});
 
-const deleteNotification = async (id, userId) => {
+const deleteNotification = async (id, userId, orgId) => {
   if (!Number.isInteger(Number(id))) return { count: 0 };
   return prisma.notification.deleteMany({
-    where: { id: Number(id), userId: Number(userId) },
+    where: { id: Number(id), ...notificationScope(userId, orgId) },
   });
 };
 
-const deleteAllNotifications = async (userId) => {
-  return prisma.notification.deleteMany({
-    where: { userId: Number(userId) },
-  });
-};
+const deleteAllNotifications = (userId, orgId) => prisma.notification.deleteMany({
+  where: notificationScope(userId, orgId),
+});
 
 module.exports = {
+  notificationScope,
   createNotification,
   dispatchNotification,
   notify: dispatchNotification,

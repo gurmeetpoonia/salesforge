@@ -14,6 +14,7 @@ const app = require("./app");
 const { connectPostgres, prisma } = require("./config/postgres");
 const logger = require("./utils/logger");
 const jobs = require("./jobs/followupJob");
+const emailReplyInbox = require("./jobs/emailReplyInboxJob");
 require("./queues/findLeadsQueue"); // Initialize BullMQ queue worker
 
 // Initialize Firebase Admin for Push Notifications
@@ -33,9 +34,11 @@ const startServer = async (port = Number(process.env.PORT || 3000)) => {
   // Kick off background work after the API is accepting requests.
   jobs.start();
   require("./services/replyDetectionService").start({ prisma });
+  emailReplyInbox.start();
 
   const shutdown = async (signal) => {
     logger.info("server.shutdown", { signal });
+    await emailReplyInbox.stop();
     server.close(async () => {
       await prisma.$disconnect();
       process.exit(0);

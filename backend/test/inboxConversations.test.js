@@ -48,7 +48,11 @@ const matchesMessage = (ev, w) => {
     return true;
   });
 };
+const notifications = [];
 const fakePrisma = {
+  user: { findFirst: async () => ({ id: 9 }) },
+  notificationPreference: { findFirst: async () => null },
+  notification: { create: async ({ data }) => { notifications.push(data); return { id: 1, ...data }; } },
   emailEvent: {
     findMany: async ({ where = {} }) => {
       calls.findManyWhere.push(where);
@@ -103,6 +107,7 @@ test.beforeEach(() => {
   calls.sent.length = 0;
   mailResult = { ok: true, messageId: "<out-1@mail>" };
   mailArgs = null;
+  notifications.length = 0;
   events.push(
     sent(1, "m1"), replied(11, "m1", "I'm interested. Please share pricing."),
     sent(2, "m2"), replied(12, "m2", "Can we schedule a meeting?", { readAt: "2026-12-10T12:00:00Z" }),
@@ -183,6 +188,9 @@ test("reply: sends with Re: subject, threads to the last reply and saves the out
   assert.equal(mailArgs.to, "rahul@acme.com");
   assert.equal(mailArgs.subject, "Re: Re: HP offers".replace("Re: Re:", "Re:"));
   assert.equal(mailArgs.inReplyTo, "<in-11@mail>");
+  assert.equal(notifications.length, 1);
+  assert.equal(notifications[0].link, "/inbox?conversation=1");
+  assert.equal(notifications[0].type, "INBOX_REPLY_SENT");
   assert.equal(calls.sent.length, 0); // no extra SENT row: campaign "sent" numbers stay correct
   const parent = events.find((e) => e.id === 1);
   assert.equal(parent.metadata.outbound.length, 1);
@@ -199,6 +207,7 @@ test("reply: validates input and surfaces send failures", async () => {
   mailResult = { ok: false, error: "SMTP down" };
   const failed = await run(ctrl.reply, { params: { id: "1" }, body: { body: "hello" } });
   assert.equal(failed.code, 502);
+  assert.equal(notifications.length, 0);
   assert.equal(events.find((e) => e.id === 1).metadata.outbound, undefined);
 });
 
