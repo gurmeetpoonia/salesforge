@@ -1,4 +1,4 @@
-﻿const normalizeEmail = (value) => {
+const normalizeEmail = (value) => {
   if (typeof value !== "string") return "";
   const bracketed = value.match(/<([^<>]+)>/);
   const address = (bracketed ? bracketed[1] : value).trim().toLowerCase();

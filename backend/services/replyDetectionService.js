@@ -783,6 +783,10 @@ const recordReply = async ({
       .catch(() => {});
   }
 
+  await require("./activityNotifications").activity("CAMPAIGN_REPLY", {
+    orgId: sent.orgId, campaignId: meta.campaignId,
+    conversationId: sent.id, key: imapMessageId,
+  }, prisma);
   return { recorded: true, reason: "ok" };
 };
 

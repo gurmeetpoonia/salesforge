@@ -183,6 +183,13 @@ if (!recipientEmail) {
   return false;
 }
 
+if (lead?.doNotContact) {
+  const msg = "Recipient is marked Do Not Contact";
+  console.warn("[EmailService] Campaign email skipped: lead marked Do Not Contact:", recipientEmail);
+  if (typeof onError === "function") onError(msg);
+  return false;
+}
+
 try {
 const audience = campaign?.conditions?.audience || {};
 const audienceType = audience?.type || "all";

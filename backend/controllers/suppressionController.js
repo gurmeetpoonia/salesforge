@@ -220,6 +220,9 @@ const remove = asyncHandler(async (req, res) => {
     metadata: { email: existing.email },
   });
 
+  await require("../services/activityNotifications").activity("SUPPRESSION_REMOVED", {
+    userId: req.user.id, orgId: req.orgId, id: existing.id,
+  }, prisma);
   return response.success(res, { message: "Suppression removed." });
 });
 
@@ -246,7 +249,7 @@ const toggleLeadDnc = asyncHandler(async (req, res) => {
       createdBy: req.user.id,
     });
   } else {
-    await prisma.suppression.deleteMany({
+    const removed = await prisma.suppression.deleteMany({
       where: {
         orgId: req.orgId,
         email: normalizeEmail(lead.email),
@@ -256,6 +259,9 @@ const toggleLeadDnc = asyncHandler(async (req, res) => {
       where: { id: lead.id },
       data: { doNotContact: false },
     });
+    if (removed.count) await require("../services/activityNotifications").activity("SUPPRESSION_REMOVED", {
+      userId: req.user.id, orgId: req.orgId, leadId: lead.id,
+    }, prisma);
   }
 
   const updated = await prisma.lead.findUnique({ where: { id: lead.id } });

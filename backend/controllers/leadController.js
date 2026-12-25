@@ -134,7 +134,7 @@ const createLead = asyncHandler(async (req, res) => {
     type: "LEAD_CREATED",
     category: "lead",
     message: `Lead ${lead.name} added to your pipeline.`,
-    link: `/app/leads/${lead.id}`,
+    link: `/leads/${lead.id}`,
     metadata: { leadId: lead.id, leadName: lead.name },
   }).catch(console.error);
 
@@ -355,6 +355,9 @@ const enrichLead = asyncHandler(async (req, res) => {
   });
 
   const appliedCount = Object.keys(fieldUpdates).length;
+  await require("../services/activityNotifications").activity("LEAD_ENRICHED", {
+    userId: req.user.id, orgId: req.orgId, leadId: lead.id, name: lead.name, count: appliedCount,
+  }, prisma);
   recordActivity({
     leadId: lead.id,
     userId: req.user.id,
@@ -471,7 +474,7 @@ const updateLead = asyncHandler(async (req, res) => {
         type: "LEAD_UPDATED",
         category: "lead",
         message: `Lead ${lead.name} was updated by ${req.user.name}.`,
-        link: `/app/leads/${lead.id}`,
+        link: `/leads/${lead.id}`,
         metadata: { leadId: lead.id, leadName: lead.name, changes: changes.map(c => c.field) },
       }).catch(console.error);
     }
@@ -504,7 +507,7 @@ const deleteLead = asyncHandler(async (req, res) => {
     type: "LEAD_DELETED",
     category: "lead",
     message: `Lead ${lead.name} was deleted.`,
-    link: "/app/leads",
+    link: "/leads",
     metadata: { leadId: lead.id, leadName: lead.name },
   }).catch(console.error);
   return response.success(res, { message: "Lead deleted." });
@@ -559,6 +562,9 @@ const bulkUpdate = asyncHandler(async (req, res) => {
     entityType: "Lead",
     metadata: { count: result.count, status, assignedToId, tagId },
   });
+  if (result.count && (Object.keys(data).length || tagId || removeTagId)) await require("../services/activityNotifications").activity("LEADS_UPDATED", {
+    userId: req.user.id, orgId: req.orgId, count: result.count,
+  });
   return response.success(res, { updated: result.count });
 });
 
@@ -574,6 +580,9 @@ const bulkDelete = asyncHandler(async (req, res) => {
     action: "lead.bulk_delete",
     entityType: "Lead",
     metadata: { count: result.count },
+  });
+  if (result.count) await require("../services/activityNotifications").activity("LEADS_DELETED", {
+    userId: req.user.id, orgId: req.orgId, count: result.count,
   });
   return response.success(res, { deleted: result.count });
 });
