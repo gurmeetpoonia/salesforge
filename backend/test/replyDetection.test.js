@@ -296,7 +296,12 @@ test("preserves non-English reply text", () => {
 
 // 7. Genuine reply test
 test("a real reply creates a REPLIED event with the campaign's messageId and stops the enrollment", async () => {
-  const prisma = makePrisma({ sent: SENT });
+  const prisma = makePrisma({ sent: { ...SENT, id: 42 } });
+  const notices = [];
+  prisma.workflow = { findFirst: async () => ({ userId: 3, name: "Hello" }) };
+  prisma.user = { findFirst: async () => ({ id: 3 }) };
+  prisma.notificationPreference = { findFirst: async () => null };
+  prisma.notification = { create: async ({ data }) => { notices.push(data); return { id: 10 }; } };
 
   const r = await recordReply({ prisma, message: reply() });
 
@@ -307,6 +312,9 @@ test("a real reply creates a REPLIED event with the campaign's messageId and sto
   assert.equal(prisma.created[0].orgId, 1);
   assert.equal(prisma.created[0].recipient, "lead@gmail.com");
   assert.equal(prisma.created[0].metadata.imapMessageId, "<r1@x>");
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].userId, 3);
+  assert.equal(notices[0].link, "/inbox?conversation=42");
   assert.equal(prisma.updated[0].where.id, 9);
   assert.equal(prisma.updated[0].data.status, "REPLIED");
 });

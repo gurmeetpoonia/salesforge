@@ -246,6 +246,7 @@ const findLeads = asyncHandler(async (req, res) => {
   try {
     job = await findLeadsQueue.add("poll-fastapi", {
       fastapiJobId,
+      userId: req.user.id,
       orgId: req.orgId,
       searchType,
       slotKey: claimedKey,
@@ -586,6 +587,9 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
     console.error("Could not mark Find Leads candidates as added:", markErr.message);
   }
 
+  if (results.created.length) await require("../services/activityNotifications").activity("LEADS_IMPORTED", {
+    userId: req.user.id, orgId: req.orgId, count: results.created.length,
+  });
   return response.success(res, results);
 });
 

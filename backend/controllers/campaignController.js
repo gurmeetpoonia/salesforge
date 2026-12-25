@@ -1,5 +1,12 @@
 // Campaign management - marketing automation and email campaigns.
 const { prisma } = require("../config/postgres");
+const { rankTopRepliedRecipients } = require("../services/emailReplyTrackingService");
+const {
+  rankTopClickedRecipients,
+  summarizeCampaignPerEmailEngagement,
+  getOrgEngagementInsights,
+  normalizeEmail,
+} = require("../services/emailEngagementProbabilityService");
 const { AppError } = require("../middleware/errorHandler");
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
@@ -15,6 +22,16 @@ const {
   ensureCampaignSequence,
   reconcileCampaignAudience,
 } = require("../services/campaignAutomationService");
+const {
+  checkCampaignSendEligibility,
+  filterEligibleCampaignLeads,
+  describeSuppressionReason,
+  normalizeEmail: normalizeSuppressionEmail,
+} = require("../services/suppressionService");
+const {
+  resolveCampaignSchedule,
+  listScheduleSlots,
+} = require("../utils/campaignSchedule");
 
 // Campaigns are stored using the existing Workflow model with JSON metadata.
 // This provides full campaign management without new schema.
@@ -52,8 +69,12 @@ const list = asyncHandler(async (req, res) => {
         };
       }
 
-      const expectedLeadsPreview = await getMatchingCampaignLeads(
+      const matchedLeadsPreview = await getMatchingCampaignLeads(
         conditions.audience,
+        req.orgId
+      );
+      const { eligible: expectedLeadsPreview } = await filterEligibleCampaignLeads(
+        matchedLeadsPreview,
         req.orgId
       );
 
@@ -239,9 +260,12 @@ const audiencePreview = asyncHandler(async (req, res) => {
   }
 
   const leads = await getMatchingCampaignLeads(audience, req.orgId);
+  const { eligible, excluded } = await filterEligibleCampaignLeads(leads, req.orgId);
   return response.success(res, {
-    count: leads.length,
-    sample: leads.slice(0, 5),
+    count: eligible.length,
+    totalMatched: leads.length,
+    excludedCount: excluded.length,
+    sample: eligible.slice(0, 5),
   });
 });
 
@@ -249,6 +273,10 @@ const get = asyncHandler(async (req, res) => {
   const campaign = await prisma.workflow.findFirst({ where: { id: Number(req.params.id), orgId: req.orgId } });
   if (!campaign) throw new AppError("Campaign not found.", 404);
   return response.success(res, campaign);
+});
+
+const scheduleSlots = asyncHandler(async (req, res) => {
+  return response.success(res, { slots: listScheduleSlots() });
 });
 
 const create = asyncHandler(async (req, res) => {
@@ -262,9 +290,26 @@ const create = asyncHandler(async (req, res) => {
   segment,
   content,
   schedule,
+  scheduleSlot,
+  scheduleDate,
+  timezoneOffsetMinutes,
   budget,
 } = req.body;
   if (!name) throw new AppError("name is required.", 400);
+  const resolvedSchedule = resolveCampaignSchedule({
+    schedule,
+    scheduleSlot,
+    scheduleDate,
+    timezoneOffsetMinutes,
+  });
+  const normalizedSteps =
+    Array.isArray(steps) && steps.length > 0
+      ? steps.map(({ subject: _subject, body: _body, ...step }, idx) =>
+          idx === 0 && resolvedSchedule.scheduleTime && !step.time
+            ? { ...step, time: resolvedSchedule.scheduleTime }
+            : step
+        )
+      : [{ day: 0, ...(resolvedSchedule.scheduleTime ? { time: resolvedSchedule.scheduleTime } : {}) }];
   // WorkflowTrigger enum: use "SCHEDULED_TIME" as the default campaign trigger.
   // Store the campaign type inside the conditions JSON object.
   const campaign = await prisma.workflow.create({
@@ -276,13 +321,13 @@ const create = asyncHandler(async (req, res) => {
       conditions: {
   segment: segment || null,
   audience: audience || "all",
-  steps:
-    Array.isArray(steps) && steps.length > 0
-      ? steps.map(({ subject: _subject, body: _body, ...step }) => step)
-      : [{ day: 0 }],
+  steps: normalizedSteps,
   type,
-  schedule: schedule || null,
-  status: schedule ? "scheduled" : "draft",
+  schedule: resolvedSchedule.schedule,
+  scheduleSlot: resolvedSchedule.scheduleSlot,
+  scheduleTime: resolvedSchedule.scheduleTime,
+  timezoneOffsetMinutes: resolvedSchedule.timezoneOffsetMinutes,
+  status: resolvedSchedule.schedule ? "scheduled" : "draft",
   budget: budget || null,
 },
       actions: content || [{ type: "SEND_EMAIL" }],
@@ -307,6 +352,9 @@ const update = asyncHandler(async (req, res) => {
     content,
     budget,
     schedule,
+    scheduleSlot,
+    scheduleDate,
+    timezoneOffsetMinutes,
   } = req.body;
 
   const campaign = await prisma.workflow.findFirst({
@@ -343,17 +391,52 @@ const update = asyncHandler(async (req, res) => {
   }
   if (audience !== undefined) nextConditions.audience = audience;
 
-  if (schedule !== undefined) {
-    const scheduledAt = schedule ? new Date(schedule) : null;
-    if (schedule && (!scheduledAt || Number.isNaN(scheduledAt.getTime()))) {
-      throw new AppError("A valid campaign schedule date and time is required.", 400);
+  if (schedule !== undefined || scheduleSlot !== undefined || scheduleDate !== undefined) {
+    const resolvedSchedule = resolveCampaignSchedule({
+      schedule: schedule !== undefined ? schedule : undefined,
+      scheduleSlot:
+        scheduleSlot !== undefined
+          ? scheduleSlot
+          : schedule === null
+            ? null
+            : currentConditions.scheduleSlot,
+      scheduleDate,
+      timezoneOffsetMinutes:
+        timezoneOffsetMinutes !== undefined
+          ? timezoneOffsetMinutes
+          : currentConditions.timezoneOffsetMinutes,
+    });
+    nextConditions.schedule = resolvedSchedule.schedule;
+    nextConditions.scheduleSlot = resolvedSchedule.scheduleSlot;
+    nextConditions.scheduleTime = resolvedSchedule.scheduleTime;
+    nextConditions.timezoneOffsetMinutes = resolvedSchedule.schedule
+      ? resolvedSchedule.timezoneOffsetMinutes
+      : null;
+    if (
+      resolvedSchedule.scheduleTime &&
+      Array.isArray(nextConditions.steps) &&
+      nextConditions.steps.length > 0 &&
+      steps === undefined
+    ) {
+      nextConditions.steps = nextConditions.steps.map((st, idx) =>
+        idx === 0 ? { ...st, time: resolvedSchedule.scheduleTime } : st
+      );
     }
-    nextConditions.schedule = scheduledAt ? scheduledAt.toISOString() : null;
     scheduleChanged = true;
   }
 
   const wasRunning = campaign.active && currentConditions.status === "running";
   const nextSchedule = nextConditions.schedule ? new Date(nextConditions.schedule) : null;
+
+  // Reject a newly chosen past time. An unchanged saved time is still allowed.
+  const minute = (value) => Math.floor(new Date(value).getTime() / 60000);
+  if (
+    scheduleChanged && !wasRunning && nextSchedule &&
+    nextSchedule.getTime() < Date.now() - 60000 &&
+    !(currentConditions.schedule && minute(currentConditions.schedule) === minute(nextSchedule))
+  ) {
+    throw new AppError("Campaign schedule must be in the future.", 400);
+  }
 
   // Editing a scheduled campaign must never activate it early. The latest
   // schedule remains the source of truth for the scheduler.
@@ -398,6 +481,15 @@ const update = asyncHandler(async (req, res) => {
   }
 
   await prisma.workflow.update({ where: { id: campaign.id }, data });
+
+  const finalStatus = data.conditions?.status;
+  if (finalStatus !== currentConditions.status && ["completed", "cancelled"].includes(finalStatus)) {
+    await require("../services/activityNotifications").activity(
+      finalStatus === "completed" ? "CAMPAIGN_COMPLETED" : "CAMPAIGN_CANCELLED",
+      { orgId: req.orgId, userId: campaign.userId, campaignId: campaign.id,
+        name: data.name || campaign.name, key: campaign.id }, prisma
+    );
+  }
 
   if (audienceChanged && wasRunning) {
     await reconcileCampaignAudience(campaign.id, req.orgId, req.user.id);
@@ -483,11 +575,50 @@ const activateCampaign = async ({
   // Read the audience after reading the latest workflow, so audience edits made
   // before the scheduled time are applied to the real enrollment set.
   const leads = await getMatchingCampaignLeads(conditions.audience, orgId);
+  let enrolledCount = 0;
+  let skippedCount = 0;
 
   for (const lead of leads) {
     const existingEnrollment = await prisma.sequenceEnrollment.findUnique({
       where: { sequenceId_leadId: { sequenceId: sequence.id, leadId: lead.id } },
     });
+
+    const eligibility = await checkCampaignSendEligibility({
+      orgId,
+      email: lead.email,
+      leadId: lead.id,
+      lead,
+      freshLeadCheck: true,
+    });
+
+    if (!eligibility.eligible) {
+      skippedCount += 1;
+      const terminalStatus = eligibility.enrollmentStatus || "STOPPED";
+      if (existingEnrollment) {
+        if (["ACTIVE", "PAUSED"].includes(existingEnrollment.status)) {
+          await prisma.sequenceEnrollment.update({
+            where: { id: existingEnrollment.id },
+            data: { status: terminalStatus, nextRunAt: null, email: lead.email },
+          });
+        }
+      } else {
+        await prisma.sequenceEnrollment.create({
+          data: {
+            orgId,
+            sequenceId: sequence.id,
+            leadId: lead.id,
+            email: lead.email,
+            status: terminalStatus,
+            currentStep: 0,
+            steps: campaignSteps,
+            startedAt: scheduledAt,
+            nextRunAt: null,
+            completedAt: new Date(),
+          },
+        });
+      }
+      continue;
+    }
 
     if (existingEnrollment) {
       // Completed/replied/bounced/stopped history is never deleted or rewritten.
@@ -496,6 +627,7 @@ const activateCampaign = async ({
           where: { id: existingEnrollment.id },
           data: { status: "ACTIVE", nextRunAt: scheduledAt, email: lead.email },
         });
+        enrolledCount += 1;
       }
       continue;
     }
@@ -513,6 +645,7 @@ const activateCampaign = async ({
         nextRunAt: scheduledAt,
       },
     });
+    enrolledCount += 1;
   }
 
   await prisma.workflow.update({
@@ -534,7 +667,8 @@ const activateCampaign = async ({
   return {
     alreadyRunning: false,
     scheduledAt: scheduledAt.toISOString(),
-    enrolled: leads.length,
+    enrolled: enrolledCount,
+    skipped: skippedCount,
   };
 };
 
@@ -769,6 +903,12 @@ const stop = asyncHandler(async (req, res) => {
     });
   }
 
+  if (campaign.conditions?.status !== "cancelled") {
+    await require("../services/activityNotifications").activity("CAMPAIGN_CANCELLED", {
+      orgId: req.orgId, userId: campaign.userId, campaignId: campaign.id,
+      name: campaign.name, key: campaign.id,
+    }, prisma);
+  }
   invalidateCache("/campaigns");
 
   return response.success(res, {
@@ -879,6 +1019,8 @@ const optimization = asyncHandler(async (req, res) => {
       replyRate: 0,
       bounceRate: 0,
       lastSentAt: null,
+      topClickedRecipients: [],
+      topRepliedRecipients: [],
       recommendations: [],
     };
 
@@ -948,6 +1090,7 @@ const optimization = asyncHandler(async (req, res) => {
       select: {
         messageId: true,
         type: true,
+        recipient: true,
       },
     });
 
@@ -973,6 +1116,8 @@ const optimization = asyncHandler(async (req, res) => {
     const bounced = uniqueByType("BOUNCED");
     const delivered = Math.max(uniqueByType("DELIVERED"), sent - bounced);
 
+    const topClickedRecipients = rankTopClickedRecipients(engagementEvents, 10);
+    const topRepliedRecipients = rankTopRepliedRecipients(engagementEvents, 10);
     const openRate = pct(opened, sent);
     const clickRate = pct(clicked, sent);
     const replyRate = pct(replied, sent);
@@ -1025,6 +1170,8 @@ const optimization = asyncHandler(async (req, res) => {
       clicked,
       replied,
       bounced,
+      topClickedRecipients,
+      topRepliedRecipients,
       openRate,
       clickRate,
       replyRate,
@@ -1088,27 +1235,40 @@ const getEnrolledLeads = asyncHandler(async (req, res) => {
   const leads = leadIds.length
     ? await prisma.lead.findMany({
         where: { id: { in: leadIds } },
-        select: { id: true, name: true, email: true, status: true, companyName: true },
+        select: { id: true, name: true, email: true, status: true, companyName: true, doNotContact: true },
       })
     : [];
   const leadById = new Map(leads.map((l) => [l.id, l]));
 
-const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
-  const emailEvents = enrolledEmails.length
-    ? await prisma.emailEvent.findMany({
-        where: {
-          orgId: req.orgId,
-          type: { in: ["SENT", "BOUNCED"] },
-          recipient: { in: enrolledEmails },
-          OR: [
-            { metadata: { path: ["sequenceId"], equals: sequence.id } },
-            { subject: campaign.name },
-          ],
-        },
-        select: { type: true, recipient: true, metadata: true, createdAt: true },
-        orderBy: { createdAt: "desc" },
-      })
-    : [];
+  const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
+  const normalizedEnrolledEmails = Array.from(new Set(enrolledEmails.map(normalizeSuppressionEmail).filter(Boolean)));
+  const [emailEvents, suppressions] = await Promise.all([
+    enrolledEmails.length
+      ? prisma.emailEvent.findMany({
+          where: {
+            orgId: req.orgId,
+            type: { in: ["SENT", "BOUNCED"] },
+            recipient: { in: enrolledEmails },
+            OR: [
+              { metadata: { path: ["sequenceId"], equals: sequence.id } },
+              { subject: campaign.name },
+            ],
+          },
+          select: { id: true, type: true, recipient: true, messageId: true, metadata: true, createdAt: true },
+          orderBy: { createdAt: "desc" },
+        })
+      : [],
+    normalizedEnrolledEmails.length && prisma.suppression?.findMany
+      ? prisma.suppression.findMany({
+          where: { orgId: req.orgId, email: { in: normalizedEnrolledEmails } },
+          select: { email: true, reason: true },
+        })
+      : [],
+  ]);
+
+  const suppressionByEmail = new Map(
+    (suppressions || []).map((s) => [normalizeSuppressionEmail(s.email), s.reason])
+  );
 
   const sentByEmail = new Map();
   const errorByEmail = new Map();
@@ -1126,11 +1286,56 @@ const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
     }
   }
 
+  const recipientByMessageId = new Map();
+  const sentMessageIds = [];
+  for (const ev of emailEvents) {
+    if (ev.type === "SENT" && ev.messageId) {
+      sentMessageIds.push(ev.messageId);
+      if (ev.recipient) recipientByMessageId.set(ev.messageId, ev.recipient);
+    }
+  }
+
+  const trackingEvents = sentMessageIds.length
+    ? await prisma.emailEvent.findMany({
+        where: {
+          orgId: req.orgId,
+          type: { in: ["OPENED", "CLICKED", "REPLIED"] },
+          messageId: { in: sentMessageIds },
+        },
+        select: { id: true, type: true, recipient: true, messageId: true, createdAt: true },
+      })
+    : [];
+
+  const normalizedTracking = trackingEvents.map((ev) => ({
+    ...ev,
+    recipient:
+      ev.recipient && ev.recipient !== "unknown"
+        ? ev.recipient
+        : recipientByMessageId.get(ev.messageId) || ev.recipient,
+  }));
+
+  const engagementByEmail = summarizeCampaignPerEmailEngagement([
+    ...emailEvents,
+    ...normalizedTracking,
+  ]);
+
   const result = enrollments.map((enrollment) => {
+    const eng = engagementByEmail.get(normalizeEmail(enrollment.email));
     const lead = enrollment.leadId ? leadById.get(enrollment.leadId) : null;
     const sentInfo = sentByEmail.get(enrollment.email);
     const isFailed = enrollment.status === "FAILED" || enrollment.status === "BOUNCED";
     const recordedError = errorByEmail.get(enrollment.email) || null;
+    const suppressionReason =
+      suppressionByEmail.get(normalizeSuppressionEmail(enrollment.email)) ||
+      (lead?.doNotContact ? "MANUAL_DNC" : null);
+    const skipReason =
+      enrollment.status === "STOPPED"
+        ? describeSuppressionReason(suppressionReason || "MANUAL_DNC")
+        : enrollment.status === "REPLIED"
+          ? describeSuppressionReason("REPLIED")
+          : enrollment.status === "BOUNCED"
+            ? recordedError || describeSuppressionReason("BOUNCED")
+            : null;
     const failureReason = isFailed
       ? recordedError ||
         (enrollment.status === "BOUNCED"
@@ -1141,6 +1346,12 @@ const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
     return {
       emailsSent: sentInfo?.count || 0,
       lastSentAt: sentInfo?.last || null,
+      opened: Boolean(eng?.opened),
+      openCount: eng?.openCount || 0,
+      clicked: Boolean(eng?.clicked),
+      clickCount: eng?.clickCount || 0,
+      replied: Boolean(eng?.replied),
+      replyCount: eng?.replyCount || 0,
       enrollmentId: enrollment.id,
       leadId: enrollment.leadId,
       name: lead?.name || null,
@@ -1148,6 +1359,8 @@ const enrolledEmails = enrollments.map((e) => e.email).filter(Boolean);
       companyName: lead?.companyName || null,
       leadStatus: lead?.status || null,
       enrollmentStatus: enrollment.status,
+      suppressionReason,
+      skipReason,
       error: failureReason,
       failureReason,
       currentStep: enrollment.currentStep,
@@ -1183,10 +1396,18 @@ const generateDrafts = asyncHandler(async (req, res) => {
 });
 
 
+const engagementProbability = asyncHandler(async (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  const topLimit = Math.min(50, Math.max(1, Number(req.query.topLimit) || 10));
+  const insights = await getOrgEngagementInsights(prisma, req.orgId, { limit, topLimit });
+  return response.success(res, insights);
+});
+
 module.exports = {
   copyPreview,
   generateDrafts,
   audiencePreview,
+  scheduleSlots,
   activateCampaign,
   list,
   get,
@@ -1199,6 +1420,7 @@ module.exports = {
   stop,
   metrics,
   optimization,
+  engagementProbability,
   getEnrolledLeads,
   CAMPAIGN_STATUSES,
   CAMPAIGN_TYPES

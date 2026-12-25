@@ -525,6 +525,10 @@ const reply = asyncHandler(async (req, res) => {
   const now = new Date().toISOString();
   await patchReplyMeta(req.orgId, row.messageId, (m) => ({ ...m, readAt: m.readAt || now }));
 
+  await require("../services/activityNotifications").activity("INBOX_REPLY_SENT", {
+    orgId: req.orgId, userId: req.user?.id, conversationId: row.id,
+    key: result.messageId || outbound[outbound.length - 1].id,
+  }, prisma);
   const updatedRow = (await findSentRow(req.orgId, id)) || row;
   const [item] = await buildItems(req.orgId, [updatedRow], { full: true });
   return response.success(res, item);

@@ -72,7 +72,7 @@ const getTransporter = () => {
  * @param {string} [opts.text]      – Plain-text fallback (recommended)
  * @returns {Promise<boolean>} true if accepted by the SMTP server, false otherwise
  */
-const send = async ({ to, subject, html, text, onInfo }) => {
+const send = async ({ to, subject, html, text, returnMessageId = false, onInfo }) => {
   const transporter = getTransporter();
 
   if (!transporter) {
@@ -114,7 +114,7 @@ const send = async ({ to, subject, html, text, onInfo }) => {
         /* never block sending */
       }
     }
-    return true;
+    return returnMessageId ? { sent: true, messageId: info.messageId, subject } : true;
   } catch (err) {
     console.error("[EmailService] Failed to send email via SMTP:", err.message || err);
     return false;
@@ -183,6 +183,13 @@ if (!recipientEmail) {
   return false;
 }
 
+if (lead?.doNotContact) {
+  const msg = "Recipient is marked Do Not Contact";
+  console.warn("[EmailService] Campaign email skipped: lead marked Do Not Contact:", recipientEmail);
+  if (typeof onError === "function") onError(msg);
+  return false;
+}
+
 try {
 const audience = campaign?.conditions?.audience || {};
 const audienceType = audience?.type || "all";
@@ -195,9 +202,18 @@ const approvedAction = Array.isArray(campaign?.actions)
   ? campaign.actions.find((action) => action?.type === "SEND_EMAIL") || campaign.actions[0]
   : null;
 
-const selectedDraft = approvedAction?.subject && approvedAction?.body
-  ? { subject: approvedAction.subject, body: approvedAction.body }
+const campaignStep = Array.isArray(campaign?.conditions?.steps)
+  ? campaign.conditions.steps[enrollment?.currentStep || 0] || campaign.conditions.steps[0]
   : null;
+
+const selectedDraft =
+  currentStep?.subject && currentStep?.body
+    ? { subject: currentStep.subject, body: currentStep.body }
+    : campaignStep?.subject && campaignStep?.body
+      ? { subject: campaignStep.subject, body: campaignStep.body }
+      : approvedAction?.subject && approvedAction?.body
+        ? { subject: approvedAction.subject, body: approvedAction.body }
+        : null;
 
 // The person who signs the email: the campaign owner (or EMAIL_SENDER_NAME if set).
 let senderName = String(campaign?.user?.name || "").trim();
@@ -249,6 +265,34 @@ try {
     "[EmailService] AI unavailable; using local template:",
     aiError.message || aiError
   );
+}
+
+const fillDraftPlaceholders = (text) => {
+  const fullName = String(lead?.name || "there").trim();
+  const firstName = fullName.split(/\s+/)[0] || "there";
+  const lastName = fullName.split(/\s+/).slice(1).join(" ");
+  const company = String(lead?.companyName || "your team").trim();
+  return String(text || "")
+    .replace(/\{\{\s*first_name\s*\}\}/gi, firstName)
+    .replace(/\{\{\s*last_name\s*\}\}/gi, lastName)
+    .replace(/\{\{\s*full_name\s*\}\}/gi, fullName)
+    .replace(/\{\{\s*name\s*\}\}/gi, fullName)
+    .replace(/\{\{\s*company_name\s*\}\}/gi, company)
+    .replace(/\{\{\s*company\s*\}\}/gi, company)
+    .replace(/\{\{\s*email\s*\}\}/gi, String(recipientEmail || ""));
+};
+
+if ((!generated?.subject || !generated?.body) && selectedDraft?.subject && selectedDraft?.body) {
+  generated = {
+    subject: fillDraftPlaceholders(selectedDraft.subject),
+    body: fillDraftPlaceholders(selectedDraft.body),
+  };
+} else if (generated?.body && selectedDraft?.body) {
+  const draftUrls = String(selectedDraft.body).match(/https?:\/\/[^\s<>")']+/gi) || [];
+  const missingUrls = draftUrls.filter((u) => !String(generated.body).includes(u));
+  if (missingUrls.length) {
+    generated = { ...generated, body: `${generated.body}\n\n${missingUrls.join("\n")}` };
+  }
 }
 
 if (!generated?.subject || !generated?.body) {

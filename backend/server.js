@@ -14,6 +14,7 @@ const app = require("./app");
 const { connectPostgres, prisma } = require("./config/postgres");
 const logger = require("./utils/logger");
 const jobs = require("./jobs/followupJob");
+const emailReplyInbox = require("./jobs/emailReplyInboxJob");
 require("./queues/findLeadsQueue"); // Initialize BullMQ queue worker
 
 const {
@@ -42,9 +43,11 @@ console.log(`Recovered ${recoveredJobs} pending lead enrichment jobs.`);
   // Kick off background work after the API is accepting requests.
   jobs.start();
   require("./services/replyDetectionService").start({ prisma });
+  emailReplyInbox.start();
 
   const shutdown = async (signal) => {
     logger.info("server.shutdown", { signal });
+    await emailReplyInbox.stop();
     server.close(async () => {
       try {
         await leadEnrichmentWorker.close();

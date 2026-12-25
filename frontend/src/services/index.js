@@ -489,6 +489,7 @@ export const campaignService = {
   metrics: () => unwrap(api.get("/campaigns/metrics")),
   generateEmail: (data) => unwrap(api.post("/ai/generate-campaign-email", data)),
   optimization: () => unwrap(api.get("/campaigns/optimization")),
+  engagementProbability: (params) => unwrap(api.get("/campaigns/engagement-probability", { params })),
   getLeads: (id) => unwrap(api.get(`/campaigns/${id}/leads`)),
 };
 
