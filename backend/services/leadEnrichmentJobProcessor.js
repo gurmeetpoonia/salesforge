@@ -1,4 +1,5 @@
 const { prisma } = require("../config/postgres");
+const { UnrecoverableError } = require("bullmq");
 const leadEnrichmentService = require("./leadEnrichmentService");
 const { recordActivity } = require("./leadActivityService");
 const { incrementUsage } = require("./usageService");
@@ -13,7 +14,9 @@ const processLeadEnrichmentJob = async (queueJob) => {
   });
 
   if (!enrichmentJob) {
-    throw new Error(`Enrichment job ${enrichmentJobId} not found.`);
+    throw new UnrecoverableError(
+      `Enrichment job ${enrichmentJobId} not found.`
+    );
   }
 
   // Do not repeat an already completed job.
@@ -33,6 +36,7 @@ const processLeadEnrichmentJob = async (queueJob) => {
 
   await queueJob.updateProgress(10);
 
+  // Verify that the lead belongs to the same organization.
   const lead = await prisma.lead.findFirst({
     where: {
       id: enrichmentJob.leadId,
@@ -41,7 +45,15 @@ const processLeadEnrichmentJob = async (queueJob) => {
   });
 
   if (!lead) {
-    throw new Error("Lead not found for this enrichment job.");
+    throw new UnrecoverableError(
+      "Lead not found for this enrichment job."
+    );
+  }
+
+  if (!lead.email) {
+    throw new UnrecoverableError(
+      "Lead with a valid email is required for enrichment."
+    );
   }
 
   await prisma.leadEnrichmentJob.update({
@@ -51,6 +63,7 @@ const processLeadEnrichmentJob = async (queueJob) => {
 
   await queueJob.updateProgress(20);
 
+  // Run enrichment.
   const { fieldUpdates, enrichmentPayload } =
     await leadEnrichmentService.enrichLeadRecord(lead);
 
@@ -85,37 +98,26 @@ const processLeadEnrichmentJob = async (queueJob) => {
     lastEnrichedAt: enrichmentPayload.enrichedAt,
   };
 
+  const appliedFields = Object.keys(fieldUpdates);
+
   const result = {
     enrichment: enrichmentPayload,
-    appliedFields: Object.keys(fieldUpdates),
+    appliedFields,
   };
 
-  // Save the lead and job result together.
-  await prisma.$transaction(async (tx) => {
-    await tx.lead.update({
-      where: { id: lead.id },
-      data: {
-        ...fieldUpdates,
-        scoreDetails: updatedScoreDetails,
-        engagement: updatedEngagement,
-      },
-    });
-
-    await tx.leadEnrichmentJob.update({
-      where: { id: enrichmentJobId },
-      data: {
-        status: "COMPLETED",
-        progress: 100,
-        result,
-        error: null,
-        completedAt: new Date(),
-      },
-    });
+  // Save the enriched lead first.
+  await prisma.lead.update({
+    where: { id: lead.id },
+    data: {
+      ...fieldUpdates,
+      scoreDetails: updatedScoreDetails,
+      engagement: updatedEngagement,
+    },
   });
 
-  const appliedFields = Object.keys(fieldUpdates);
   const userId = enrichmentJob.userId;
 
+  // Record lead activity.
   if (userId) {
     recordActivity({
       leadId: lead.id,
@@ -135,25 +137,44 @@ const processLeadEnrichmentJob = async (queueJob) => {
       },
     }).catch(console.error);
 
-    incrementUsage({
-      userId,
-      orgId: enrichmentJob.orgId,
-      resource: "searches",
-    }).catch(console.error);
-
-    recordAudit({
-      userId,
-      orgId: enrichmentJob.orgId,
-      action: "lead.enrich",
-      entityType: "Lead",
-      entityId: lead.id,
-      metadata: {
-        appliedFields,
-        mailProvider: enrichmentPayload.verification.mailProvider,
-      },
-    }).catch(console.error);
+    // Await usage tracking before completing the job.
+    try {
+      await incrementUsage({
+        userId,
+        orgId: enrichmentJob.orgId,
+        resource: "searches",
+      });
+    } catch (error) {
+      console.error("[Enrichment:Usage] Could not increment usage:", error);
+    }
   }
 
+  // Await audit logging before marking the job completed.
+  await recordAudit({
+    userId,
+    orgId: enrichmentJob.orgId,
+    action: "lead.enrich",
+    entityType: "Lead",
+    entityId: lead.id,
+    metadata: {
+      appliedFields,
+      mailProvider: enrichmentPayload.verification.mailProvider,
+    },
+  });
+
+  // Mark the job completed only after audit logging.
+  await prisma.leadEnrichmentJob.update({
+    where: { id: enrichmentJobId },
+    data: {
+      status: "COMPLETED",
+      progress: 100,
+      result,
+      error: null,
+      completedAt: new Date(),
+    },
+  });
+
+  // Publish the lead update event.
   publish({
     orgId: enrichmentJob.orgId,
     event: "LEAD_UPDATED",

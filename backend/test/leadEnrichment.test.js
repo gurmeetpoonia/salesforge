@@ -58,6 +58,66 @@ prisma.leadEnrichmentJob = {
   findFirst: mock.fn(async () => null),
   findMany: mock.fn(async () => []),
 };
+// Mock serialized Prisma transactions for daily-limit tests.
+let transactionTail = Promise.resolve();
+let nextTestJobId = 123;
+const persistedTestJobs = [];
+
+prisma.$transaction = mock.fn(async (callback) => {
+  let release;
+
+  const previous = transactionTail;
+
+  transactionTail = new Promise((resolve) => {
+    release = resolve;
+  });
+
+  await previous;
+
+  try {
+    return await callback({
+      $queryRaw: mock.fn(async () => []),
+
+      leadEnrichmentJob: {
+        count: mock.fn(async ({ where }) => {
+          return persistedTestJobs.filter((job) => {
+            if (job.orgId !== where.orgId) return false;
+
+            if (where.status.in) {
+              return where.status.in.includes(job.status);
+            }
+
+            if (where.status === "COMPLETED") {
+              return (
+                job.status === "COMPLETED" &&
+                job.completedAt >= where.completedAt.gte
+              );
+            }
+
+            return false;
+          }).length;
+        }),
+
+        create: mock.fn(async ({ data }) => {
+          const job = {
+            id: nextTestJobId++,
+            ...data,
+          };
+
+          persistedTestJobs.push(job);
+
+          return job;
+        }),
+      },
+
+      auditLog: {
+        count: mock.fn(async () => 0),
+      },
+    });
+  } finally {
+    release();
+  }
+});
 
 const leadEnrichmentService = require("../services/leadEnrichmentService");
 const leadController = require("../controllers/leadController");
@@ -254,7 +314,82 @@ test("Lead Enrichment Controller & Tenant Isolation", async (t) => {
       assert.strictEqual(responseData.data.progress, 0);
     }
   );
+    await t.test(
+      "enrichLead - parallel requests cannot exceed the daily limit",
+    async () => {
+      const previousLimit = process.env.ENRICH_DAILY_LIMIT;
+      process.env.ENRICH_DAILY_LIMIT = "2";
 
+      try {
+        prisma.lead.findFirst.mock.mockImplementation(
+          async ({ where }) => ({
+            id: where.id,
+            orgId: where.orgId,
+            name: "Parallel Test Lead",
+            email: "test@example.com",
+          })
+        );
+
+        const sendRequest = async (leadId) => {
+          const req = {
+            params: { id: String(leadId) },
+            orgId: 77,
+            user: { id: 10, name: "Test User" },
+          };
+
+          const res = mockRes();
+          const next = mockNext();
+
+          leadController.enrichLead(req, res, next);
+
+          const outcome = await Promise.race([
+            res.promise.then(() => ({
+              status: res.statusCode,
+              response: res.jsonData,
+            })),
+            next.promise.then((error) => ({
+              status: error.statusCode,
+              error,
+            })),
+          ]);
+
+          return outcome;
+        };
+
+        const results = await Promise.all([
+          sendRequest(101),
+          sendRequest(102),
+          sendRequest(103),
+        ]);
+
+        const successful = results.filter(
+          (result) => result.status === 202
+        );
+
+        const rejected = results.filter(
+          (result) => result.status === 429
+        );
+
+        assert.strictEqual(
+          successful.length,
+          2,
+          "Exactly two requests should be accepted"
+        );
+
+        assert.strictEqual(
+          rejected.length,
+          1,
+          "The third request should be rejected"
+        );
+      } finally {
+        if (previousLimit === undefined) {
+          delete process.env.ENRICH_DAILY_LIMIT;
+        } else {
+          process.env.ENRICH_DAILY_LIMIT = previousLimit;
+        }
+      }
+    }
+  );
   await t.test(
     "getLeadById - includes enrichment object in response",
     async () => {

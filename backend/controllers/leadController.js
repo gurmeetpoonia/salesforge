@@ -1,7 +1,11 @@
 const { prisma } = require("../config/postgres");
 const { dispatchNotification } = require("../services/notificationService");
 const { updateLeadScore } = require("../services/leadScoringService");
-const { recordActivity, diffLead, summarizeChanges } = require("../services/leadActivityService");
+const {
+  recordActivity,
+  diffLead,
+  summarizeChanges,
+} = require("../services/leadActivityService");
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
 const { AppError } = require("../middleware/errorHandler");
@@ -9,7 +13,9 @@ const { recordAudit } = require("../services/auditService");
 const { incrementUsage, enforcePlanLimit } = require("../services/usageService");
 const { publish } = require("../services/webhookService");
 const { enqueueLeadEnrichmentJob } = require("../queues/leadEnrichmentQueue");
-const { enrollLeadInActiveCampaigns } = require("../services/campaignAutomationService");
+const {
+  enrollLeadInActiveCampaigns,
+} = require("../services/campaignAutomationService");
 const { analyzeEmailReply } = require("../services/aiEmailService");
 const { getNextBestAction } = require("../services/nextBestActionService");
 
@@ -19,6 +25,8 @@ const LEAD_INCLUDE = {
   tags: { include: { tag: true } },
   _count: { select: { notes: true, tasks: true, activities: true } },
 };
+// Track enrichment requests currently being handled, per organization.
+const enrichInFlight = new Map();
 
 // Safe enrollment helper: Side effects must never fail client requests
 const safeEnrollLead = async (lead, orgId, userId) => {
@@ -148,9 +156,7 @@ const mapUpdateInput = (body) => {
     } else if (key === "email") {
       out.email = String(value).toLowerCase();
     } else if (["phone", "domain"].includes(key)) {
-      out[key] = value
-        ? String(value).trim().toLowerCase()
-        : null;
+      out[key] = value ? String(value).trim().toLowerCase() : null;
     } else if (key === "assignedToId") {
       out.assignedToId = value ? Number(value) : null;
     } else {
@@ -440,77 +446,136 @@ const getLeadById = asyncHandler(async (req, res) => {
 
 // Background lead enrichment
 const enrichLead = asyncHandler(async (req, res) => {
-  const leadId = Number(req.params.id);
+  const orgId = req.orgId;
 
-  const lead = await prisma.lead.findFirst({
-    where: {
-      id: leadId,
-      orgId: req.orgId,
-    },
-  });
-
-  if (!lead) {
-    throw new AppError("Lead not found.", 404);
-  }
-
-  // Check the organization's daily enrichment limit.
-  const {
-    enrichDailyLimit,
-    enrichUsedToday,
-  } = require("./integrationController");
-
-  const dailyLimit = enrichDailyLimit();
-
-  if (
-    dailyLimit > 0 &&
-    (await enrichUsedToday(req.orgId)) >= dailyLimit
-  ) {
-    throw new AppError(
-      `Daily enrichment limit reached (${dailyLimit} per day). Try again tomorrow.`,
-      429
-    );
-  }
-
-  // Create a persistent background job.
-  const enrichmentJob = await prisma.leadEnrichmentJob.create({
-    data: {
-      leadId: lead.id,
-      orgId: req.orgId,
-      userId: req.user.id,
-      status: "QUEUED",
-      progress: 0,
-    },
-  });
+  // Preserve PR #87's in-flight protection.
+  enrichInFlight.set(orgId, (enrichInFlight.get(orgId) || 0) + 1);
 
   try {
-    const queueJob = await enqueueLeadEnrichmentJob(enrichmentJob.id);
+    const leadId = Number(req.params.id);
 
-    return response.success(
-      res,
-      {
-        jobId: enrichmentJob.id,
-        queueJobId: queueJob.id,
-        leadId: lead.id,
-        status: "QUEUED",
-        progress: 0,
-        message: "Lead enrichment started in the background.",
-      },
-      null,
-      202
-    );
-  } catch (error) {
-    await prisma.leadEnrichmentJob.update({
-      where: { id: enrichmentJob.id },
-      data: {
-        status: "FAILED",
-        error: error.message,
+    const lead = await prisma.lead.findFirst({
+      where: {
+        id: leadId,
+        orgId,
       },
     });
 
-    throw new AppError(
-      "Unable to start lead enrichment. Please try again.",
-      503
-    );
+    if (!lead) {
+      throw new AppError("Lead not found.", 404);
+    }
+
+    const { enrichDailyLimit } = require("./integrationController");
+    const dailyLimit = enrichDailyLimit();
+
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+
+    // Check the limit and create the job atomically.
+    const enrichmentJob = await prisma.$transaction(async (tx) => {
+      // Prevent parallel requests from bypassing the daily limit.
+      await tx.$queryRaw`
+        SELECT pg_advisory_xact_lock(
+          hashtext('lead_enrichment_daily_limit'),
+          ${orgId}
+        )
+      `;
+
+      if (dailyLimit > 0) {
+        const activeJobs = await tx.leadEnrichmentJob.count({
+          where: {
+            orgId,
+            status: {
+              in: ["QUEUED", "PROCESSING"],
+            },
+          },
+        });
+
+        const completedJobs = await tx.leadEnrichmentJob.count({
+          where: {
+            orgId,
+            status: "COMPLETED",
+            completedAt: {
+              gte: startOfToday,
+            },
+          },
+        });
+
+        const auditCount = await tx.auditLog.count({
+          where: {
+            orgId,
+            action: "lead.enrich",
+            createdAt: {
+              gte: startOfToday,
+            },
+          },
+        });
+
+        // Avoid double-counting completed background jobs.
+        const completedUsage = Math.max(completedJobs, auditCount);
+        const activeUsage = activeJobs;
+
+        if (completedUsage + activeUsage >= dailyLimit) {
+          throw new AppError(
+            `Daily enrichment limit reached (${dailyLimit} per day). Try again tomorrow.`,
+            429
+          );
+        }
+      }
+
+      return tx.leadEnrichmentJob.create({
+        data: {
+          leadId: lead.id,
+          orgId,
+          userId: req.user.id,
+          status: "QUEUED",
+          progress: 0,
+        },
+      });
+    });
+
+    // Add the job to BullMQ.
+    try {
+      const queueJob = await enqueueLeadEnrichmentJob(enrichmentJob.id);
+
+      return response.success(
+        res,
+        {
+          jobId: enrichmentJob.id,
+          queueJobId: queueJob.id,
+          leadId: lead.id,
+          status: "QUEUED",
+          progress: 0,
+          message: "Lead enrichment started in the background.",
+        },
+        null,
+        202
+      );
+    } catch (error) {
+      await prisma.leadEnrichmentJob.update({
+        where: {
+          id: enrichmentJob.id,
+        },
+        data: {
+          status: "FAILED",
+          error: error.message,
+        },
+      });
+
+      throw new AppError(
+        "Unable to start lead enrichment. Please try again.",
+        503
+      );
+    }
+  } finally {
+    // Always release the in-flight counter.
+    const left = (enrichInFlight.get(orgId) || 1) - 1;
+
+    if (left > 0) {
+      enrichInFlight.set(orgId, left);
+    } else {
+      enrichInFlight.delete(orgId);
+    }
   }
 });
 
@@ -721,9 +786,7 @@ const bulkUpdate = asyncHandler(async (req, res) => {
   if (status) data.status = status;
 
   if (assignedToId !== undefined) {
-    data.assignedToId = assignedToId
-      ? Number(assignedToId)
-      : null;
+    data.assignedToId = assignedToId ? Number(assignedToId) : null;
   }
 
   const result = Object.keys(data).length
@@ -757,7 +820,7 @@ const bulkUpdate = asyncHandler(async (req, res) => {
 
   const updatedLeads = await prisma.lead.findMany({
     where: {
-      id: { in: ids.map(Number) },
+      id: { in: scopedIds },
       orgId: req.orgId,
     },
     select: {
@@ -785,6 +848,17 @@ const bulkUpdate = asyncHandler(async (req, res) => {
     },
   });
 
+  if (result.count && (Object.keys(data).length || tagId || removeTagId)) {
+    await require("../services/activityNotifications").activity(
+      "LEADS_UPDATED",
+      {
+        userId: req.user.id,
+        orgId: req.orgId,
+        count: result.count,
+      }
+    );
+  }
+
   return response.success(res, {
     updated: result.count,
   });
@@ -797,9 +871,13 @@ const bulkDelete = asyncHandler(async (req, res) => {
     throw new AppError("ids must be a non-empty array.", 400);
   }
 
+  const numericIds = ids
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0);
+
   const result = await prisma.lead.deleteMany({
     where: {
-      id: { in: ids.map(Number) },
+      id: { in: numericIds },
       orgId: req.orgId,
     },
   });
@@ -811,6 +889,17 @@ const bulkDelete = asyncHandler(async (req, res) => {
     entityType: "Lead",
     metadata: { count: result.count },
   });
+
+  if (result.count) {
+    await require("../services/activityNotifications").activity(
+      "LEADS_DELETED",
+      {
+        userId: req.user.id,
+        orgId: req.orgId,
+        count: result.count,
+      }
+    );
+  }
 
   return response.success(res, {
     deleted: result.count,

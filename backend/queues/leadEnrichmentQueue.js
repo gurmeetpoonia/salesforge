@@ -13,8 +13,8 @@ const leadEnrichmentQueue = new Queue(QUEUE_NAME, {
       type: "exponential",
       delay: 5000,
     },
-    removeOnComplete: false,
-    removeOnFail: false,
+    removeOnComplete: { age: 86400, count: 1000 },
+    removeOnFail: { age: 604800 },
   },
 });
 
@@ -34,7 +34,13 @@ worker.on("completed", (job) => {
 worker.on("failed", async (job, error) => {
   console.error(`Lead enrichment job ${job?.id} failed:`, error.message);
 
-  if (!job || job.attemptsMade < (job.opts.attempts || 1)) {
+  if (!job) return;
+
+  const isPermanentError = error.name === "UnrecoverableError";
+  const attemptsExhausted =
+    job.attemptsMade >= (job.opts.attempts || 1);
+
+  if (!isPermanentError && !attemptsExhausted) {
     return;
   }
 
