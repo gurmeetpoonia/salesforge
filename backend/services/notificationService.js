@@ -202,6 +202,7 @@ const notificationScope = (userId, orgId) => ({
 });
 
 const markNotificationRead = async (id, userId, orgId) => {
+  if (!Number.isInteger(Number(id))) return null;
   const where = { id: Number(id), ...notificationScope(userId, orgId) };
   await prisma.notification.updateMany({
     where: { ...where, is_read: false }, data: { is_read: true, readAt: new Date() },
@@ -214,9 +215,12 @@ const markAllNotificationsRead = (userId, orgId) => prisma.notification.updateMa
   data: { is_read: true, readAt: new Date() },
 });
 
-const deleteNotification = (id, userId, orgId) => prisma.notification.deleteMany({
-  where: { id: Number(id), ...notificationScope(userId, orgId) },
-});
+const deleteNotification = async (id, userId, orgId) => {
+  if (!Number.isInteger(Number(id))) return { count: 0 };
+  return prisma.notification.deleteMany({
+    where: { id: Number(id), ...notificationScope(userId, orgId) },
+  });
+};
 
 const deleteAllNotifications = (userId, orgId) => prisma.notification.deleteMany({
   where: notificationScope(userId, orgId),

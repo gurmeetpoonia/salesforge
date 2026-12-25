@@ -5,7 +5,9 @@ const { notificationScope, createNotification, markNotificationRead, markAllNoti
 const eventBus = require("../services/eventBus");
 
 const listNotifications = asyncHandler(async (req, res) => {
-  const { page = 1, limit = 20, unreadOnly } = req.query;
+  const { unreadOnly } = req.query;
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
   const where = notificationScope(req.user.id, req.orgId);
   if (unreadOnly === "true") where.is_read = false;
   const [items, total, unreadCount] = await Promise.all([

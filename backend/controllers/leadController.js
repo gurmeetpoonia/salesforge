@@ -288,7 +288,11 @@ const getLeadById = asyncHandler(async (req, res) => {
   });
 });
 
-const enrichLead = asyncHandler(async (req, res) => {
+// Enrichments still running, per org, so parallel requests cannot pass the daily limit.
+// Held in memory: covers a single backend instance.
+const enrichInFlight = new Map();
+
+const runEnrichment = async (req, res, ahead) => {
   const leadId = Number(req.params.id);
   const lead = await prisma.lead.findFirst({
     where: { id: leadId, orgId: req.orgId },
@@ -301,7 +305,7 @@ const enrichLead = asyncHandler(async (req, res) => {
   // Credit guard: stop before any external service is called.
   const { enrichDailyLimit, enrichUsedToday } = require("./integrationController");
   const dailyLimit = enrichDailyLimit();
-  if (dailyLimit > 0 && (await enrichUsedToday(req.orgId)) >= dailyLimit) {
+  if (dailyLimit > 0 && (await enrichUsedToday(req.orgId)) + ahead >= dailyLimit) {
     throw new AppError(`Daily enrichment limit reached (${dailyLimit} per day). Try again tomorrow or ask an admin to raise ENRICH_DAILY_LIMIT.`, 429);
   }
 
@@ -377,7 +381,7 @@ const enrichLead = asyncHandler(async (req, res) => {
   }).catch(console.error);
 
   incrementUsage({ userId: req.user.id, orgId: req.orgId, resource: "searches" }).catch(console.error);
-  recordAudit({
+  await recordAudit({
     userId: req.user.id,
     orgId: req.orgId,
     action: "lead.enrich",
@@ -394,6 +398,18 @@ const enrichLead = asyncHandler(async (req, res) => {
     ...updatedLead,
     enrichment: enrichmentPayload,
   });
+};
+
+const enrichLead = asyncHandler(async (req, res) => {
+  const ahead = enrichInFlight.get(req.orgId) || 0;
+  enrichInFlight.set(req.orgId, ahead + 1);
+  try {
+    return await runEnrichment(req, res, ahead);
+  } finally {
+    const left = enrichInFlight.get(req.orgId) - 1;
+    if (left) enrichInFlight.set(req.orgId, left);
+    else enrichInFlight.delete(req.orgId);
+  }
 });
 
 const updateLead = asyncHandler(async (req, res) => {

@@ -428,6 +428,16 @@ const update = asyncHandler(async (req, res) => {
   const wasRunning = campaign.active && currentConditions.status === "running";
   const nextSchedule = nextConditions.schedule ? new Date(nextConditions.schedule) : null;
 
+  // Reject a newly chosen past time. An unchanged saved time is still allowed.
+  const minute = (value) => Math.floor(new Date(value).getTime() / 60000);
+  if (
+    scheduleChanged && !wasRunning && nextSchedule &&
+    nextSchedule.getTime() < Date.now() - 60000 &&
+    !(currentConditions.schedule && minute(currentConditions.schedule) === minute(nextSchedule))
+  ) {
+    throw new AppError("Campaign schedule must be in the future.", 400);
+  }
+
   // Editing a scheduled campaign must never activate it early. The latest
   // schedule remains the source of truth for the scheduler.
   const configurationChanged =
