@@ -582,6 +582,45 @@ const CampaignOptimization = ({
                           </span>
                         )}
                       </div>
+                      {((Array.isArray(c.topClickedRecipients) && c.topClickedRecipients.length > 0) ||
+                        (Array.isArray(c.topRepliedRecipients) && c.topRepliedRecipients.length > 0)) && (
+                        <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                          {Array.isArray(c.topClickedRecipients) && c.topClickedRecipients.length > 0 && (
+                            <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-2.5 text-xs">
+                              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-blue-700 dark:text-blue-300">
+                                Top Clicked Recipients
+                              </p>
+                              <div className="space-y-1">
+                                {c.topClickedRecipients.slice(0, 3).map((r) => (
+                                  <div key={r.recipient} className="flex items-center justify-between gap-2 text-[11px]">
+                                    <span className="truncate text-slate-700 dark:text-slate-200">{r.recipient}</span>
+                                    <span className="shrink-0 rounded-full bg-blue-500/15 px-2 py-0.5 font-semibold text-blue-700 dark:text-blue-300">
+                                      {r.clicks} {r.clicks === 1 ? "click" : "clicks"}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          {Array.isArray(c.topRepliedRecipients) && c.topRepliedRecipients.length > 0 && (
+                            <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-2.5 text-xs">
+                              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-300">
+                                Top Replied Recipients
+                              </p>
+                              <div className="space-y-1">
+                                {c.topRepliedRecipients.slice(0, 3).map((r) => (
+                                  <div key={r.recipient} className="flex items-center justify-between gap-2 text-[11px]">
+                                    <span className="truncate text-slate-700 dark:text-slate-200">{r.recipient}</span>
+                                    <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                                      {r.replies} {r.replies === 1 ? "reply" : "replies"}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
                   </article>
                 );
@@ -592,7 +631,7 @@ const CampaignOptimization = ({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-500">All campaigns</span>
                 <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  {totals.enrolled ?? 0} enrolled · {totals.delivered ?? totalSent} delivered
+                  {totals.enrolled ?? 0} enrolled ? {totals.delivered ?? totalSent} delivered
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
@@ -610,6 +649,268 @@ const CampaignOptimization = ({
           </>
         )}
       </GlassPanel>
+    </section>
+  );
+};
+
+const PROB_TIER_STYLE = {
+  high: "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+  medium: "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300",
+  low: "border-slate-400/30 bg-slate-500/10 text-slate-600 dark:text-slate-300",
+  baseline: "border-blue-500/25 bg-blue-500/10 text-blue-600 dark:text-blue-300",
+  suppressed: "border-rose-500/30 bg-rose-500/10 text-rose-600 dark:text-rose-300",
+};
+
+const EngagementInsightsPanel = ({ insights, loading, darkMode, onTargetTopLeads }) => {
+  const topClicked = insights?.topClickedRecipients || [];
+  const topReplied = insights?.topRepliedRecipients || [];
+  const topPredicted = insights?.topPredictedRecipients || [];
+  const recipients = insights?.recipients || [];
+  const topTargetLeadIds = topPredicted
+    .filter((r) => r.leadId && !r.suppressed)
+    .slice(0, 10)
+    .map((r) => r.leadId);
+
+  return (
+    <section className="mb-8 space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <SectionHeading label="Recipient Engagement & Probability" darkMode={darkMode} />
+          <p className="-mt-5 text-sm text-slate-500 dark:text-slate-400">
+            Per-email open, click & reply counts, top-engaging recipients, and 0-100% engagement predictions.
+          </p>
+        </div>
+        {topTargetLeadIds.length > 0 && (
+          <UptoButton
+            variant="secondary"
+            className="text-xs"
+            onClick={() => onTargetTopLeads?.(topTargetLeadIds)}
+          >
+            <Sparkles className="mr-1.5 inline h-3.5 w-3.5 text-teal-500" />
+            Create Campaign for Top {topTargetLeadIds.length} Predicted Leads
+          </UptoButton>
+        )}
+      </div>
+
+      {loading && !insights ? (
+        <div className="rounded-2xl border border-white/60 bg-white/65 p-6 backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04]">
+          <UptoSpinner compact />
+        </div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {/* Top Clicked */}
+            <div className="rounded-2xl border border-white/60 bg-white/65 p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04]">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                  <MousePointerClick className="h-4 w-4" /> Top Clicked Recipients
+                </span>
+                <span className="text-[11px] text-slate-500">{topClicked.length} active</span>
+              </div>
+              {topClicked.length === 0 ? (
+                <p className="py-4 text-xs text-slate-500 dark:text-slate-400">
+                  No link clicks recorded yet. Include a link in campaign emails to rank top clickers.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {topClicked.slice(0, 5).map((r, idx) => (
+                    <div
+                      key={r.recipient}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/60 bg-white/60 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.03]"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-900 dark:text-white">
+                          #{idx + 1} {r.recipient}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Click Prob: {r.clickProbability}%
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-blue-500/15 px-2.5 py-0.5 font-bold text-blue-600 dark:text-blue-300">
+                        {r.clicks} {r.clicks === 1 ? "click" : "clicks"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Top Replied */}
+            <div className="rounded-2xl border border-white/60 bg-white/65 p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04]">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  <MessageSquareReply className="h-4 w-4" /> Top Replied Recipients
+                </span>
+                <span className="text-[11px] text-slate-500">{topReplied.length} active</span>
+              </div>
+              {topReplied.length === 0 ? (
+                <p className="py-4 text-xs text-slate-500 dark:text-slate-400">
+                  No email replies recorded yet. Replies appear automatically when recipients respond.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {topReplied.slice(0, 5).map((r, idx) => (
+                    <div
+                      key={r.recipient}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200/60 bg-white/60 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.03]"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-slate-900 dark:text-white">
+                          #{idx + 1} {r.recipient}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          Reply Prob: {r.replyProbability}%
+                        </p>
+                      </div>
+                      <span className="shrink-0 rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-bold text-emerald-600 dark:text-emerald-300">
+                        {r.replies} {r.replies === 1 ? "reply" : "replies"}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Highest Engagement Probability */}
+            <div className="rounded-2xl border border-teal-500/30 bg-white/65 p-4 shadow-[0_10px_30px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:border-teal-400/20 dark:bg-white/[0.04]">
+              <div className="mb-3 flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-teal-600 dark:text-teal-400">
+                  <TrendingUp className="h-4 w-4" /> Highest Probability (Next Send)
+                </span>
+                <span className="text-[11px] text-slate-500">0-100%</span>
+              </div>
+              {topPredicted.length === 0 ? (
+                <p className="py-4 text-xs text-slate-500 dark:text-slate-400">
+                  Add leads or send a campaign to generate engagement probability rankings.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {topPredicted.slice(0, 5).map((r) => (
+                    <div
+                      key={r.email}
+                      className="rounded-xl border border-slate-200/60 bg-white/60 px-3 py-2 text-xs dark:border-white/10 dark:bg-white/[0.03]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate font-semibold text-slate-900 dark:text-white">
+                          {r.email}
+                        </span>
+                        <span
+                          className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            PROB_TIER_STYLE[r.tier] || PROB_TIER_STYLE.low
+                          }`}
+                        >
+                          {r.overallProbability}%
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                        <span>Open {r.openProbability}%</span>
+                        <span>|</span>
+                        <span>Click {r.clickProbability}%</span>
+                        <span>|</span>
+                        <span>Reply {r.replyProbability}%</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Per-Email Tracking & Probability Table */}
+          {recipients.length > 0 && (
+            <div className="overflow-hidden rounded-2xl border border-white/60 bg-white/65 shadow-[0_12px_40px_rgba(15,23,42,0.08)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04]">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/60 px-4 py-3 dark:border-white/10">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                  Per-Email Engagement & Probability Tracker ({recipients.length})
+                </span>
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Ranked by predicted probability to open, click & reply
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-white/50 text-left font-semibold uppercase tracking-wide text-slate-500 dark:bg-white/[0.05] dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-2.5">Recipient</th>
+                      <th className="px-3 py-2.5">Sent</th>
+                      <th className="px-3 py-2.5">Opened</th>
+                      <th className="px-3 py-2.5">Clicked</th>
+                      <th className="px-3 py-2.5">Replied</th>
+                      <th className="px-3 py-2.5">Open / Click / Reply Prob</th>
+                      <th className="px-4 py-2.5 text-right">Overall Prob</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recipients.slice(0, 15).map((r) => (
+                      <tr
+                        key={r.email}
+                        className="border-t border-slate-200/60 hover:bg-white/40 dark:border-white/10 dark:hover:bg-white/[0.03]"
+                      >
+                        <td className="px-4 py-2.5">
+                          <p className="font-semibold text-slate-900 dark:text-white">{r.email}</p>
+                          {(r.name || r.companyName) && (
+                            <p className="text-[11px] text-slate-500">
+                              {[r.name, r.companyName].filter(Boolean).join(" - ")}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 font-semibold text-slate-700 dark:text-slate-200">
+                          {r.sentCount}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${
+                              r.opened
+                                ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300"
+                                : "border-slate-300/60 bg-slate-500/5 text-slate-500 dark:border-white/10 dark:text-slate-400"
+                            }`}
+                          >
+                            {r.opened ? `Yes (${r.openCount})` : "No (0)"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${
+                              r.clicked
+                                ? "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-300"
+                                : "border-slate-300/60 bg-slate-500/5 text-slate-500 dark:border-white/10 dark:text-slate-400"
+                            }`}
+                          >
+                            {r.clicked ? `Yes (${r.clickCount})` : "No (0)"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${
+                              r.replied
+                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300"
+                                : "border-slate-300/60 bg-slate-500/5 text-slate-500 dark:border-white/10 dark:text-slate-400"
+                            }`}
+                          >
+                            {r.replied ? `Yes (${r.replyCount})` : "No (0)"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                          {r.openProbability}% / {r.clickProbability}% / {r.replyProbability}%
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <span
+                            className={`inline-flex rounded-full border px-2.5 py-0.5 font-bold ${
+                              PROB_TIER_STYLE[r.tier] || PROB_TIER_STYLE.low
+                            }`}
+                          >
+                            {r.overallProbability}%
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
     </section>
   );
 };
@@ -637,6 +938,10 @@ const Campaigns = () => {
   );
   const [optimizationLoading, setOptimizationLoading] = useState(false);
   const [optimizationUpdatedAt, setOptimizationUpdatedAt] = useState(null);
+  const [engagementInsights, setEngagementInsights] = useState(
+    () => pageCache.get("campaigns:engagementInsights") || null
+  );
+  const [insightsLoading, setInsightsLoading] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
   const [leadsByCampaign, setLeadsByCampaign] = useState({});
   const [loadingLeads, setLoadingLeads] = useState(false);
@@ -742,10 +1047,27 @@ const Campaigns = () => {
     }
   }, [location.state, location.pathname, navigate]);
 
+  const loadEngagementInsights = async (silent = false) => {
+    if (!silent) setInsightsLoading(true);
+    try {
+      const result = await campaignService.engagementProbability({ limit: 50, topLimit: 10 });
+      pageCache.set("campaigns:engagementInsights", result);
+      setEngagementInsights((prev) => {
+        const nextJson = JSON.stringify(result);
+        return JSON.stringify(prev) === nextJson ? prev : result;
+      });
+    } catch (e) {
+      console.error("Failed to load engagement probability insights:", e);
+    } finally {
+      if (!silent) setInsightsLoading(false);
+    }
+  };
+
   useEffect(() => {
     load(!!pageCache.get("campaigns:list"));
     loadMetaData();
     loadOptimization(!!pageCache.get("campaigns:optimization"));
+    loadEngagementInsights(!!pageCache.get("campaigns:engagementInsights"));
 
     // Live refresh without piling up requests: the next refresh is scheduled only after the
     // previous one has finished (the database can be slow), and nothing runs while the tab is hidden.
@@ -754,7 +1076,7 @@ const Campaigns = () => {
     const tick = async () => {
       if (stopped) return;
       if (!document.hidden) {
-        await Promise.allSettled([load(true), loadOptimization(true)]);
+        await Promise.allSettled([load(true), loadOptimization(true), loadEngagementInsights(true)]);
       }
       if (!stopped) timer = setTimeout(tick, LIVE_REFRESH_MS);
     };
@@ -1314,9 +1636,23 @@ const confirmDelete = async () => {
             optimization={optimization}
             loading={optimizationLoading}
             updatedAt={optimizationUpdatedAt}
-            onRefresh={() => loadOptimization(true)}
+            onRefresh={() => {
+              loadOptimization(true);
+              loadEngagementInsights(true);
+            }}
             darkMode={darkMode}
             onDuplicateById={handleDuplicateById}
+          />
+
+          <EngagementInsightsPanel
+            insights={engagementInsights}
+            loading={insightsLoading}
+            darkMode={darkMode}
+            onTargetTopLeads={(leadIds) => {
+              setDuplicateCampaign(null);
+              setStudioSelectedIds(leadIds);
+              setShowStudio(true);
+            }}
           />
         </>
       )}
@@ -1895,6 +2231,21 @@ const confirmDelete = async () => {
                                                         {sent && l.lastSentAt
                                                           ? fmt(l.lastSentAt)
                                                           : "—"}
+                                                      </td>
+                                                      <td className="px-3 py-2.5">
+                                                        <span className={`rounded-full border px-2 py-0.5 font-semibold ${l.opened ? "border-indigo-500/30 bg-indigo-500/10 text-indigo-600 dark:text-indigo-300" : STATUS_STYLE.draft}`}>
+                                                          {l.opened ? `Yes (${l.openCount || 1})` : "No (0)"}
+                                                        </span>
+                                                      </td>
+                                                      <td className="px-3 py-2.5">
+                                                        <span className={`rounded-full border px-2 py-0.5 font-semibold ${l.clicked ? "border-blue-500/30 bg-blue-500/10 text-blue-600 dark:text-blue-300" : STATUS_STYLE.draft}`}>
+                                                          {l.clicked ? `Yes (${l.clickCount || 1})` : "No (0)"}
+                                                        </span>
+                                                      </td>
+                                                      <td className="px-3 py-2.5">
+                                                        <span className={`rounded-full border px-2 py-0.5 font-semibold ${l.replied ? STATUS_STYLE.completed : STATUS_STYLE.draft}`}>
+                                                          {l.replied ? `Yes (${l.replyCount || 1})` : "No (0)"}
+                                                        </span>
                                                       </td>
                                                       <td className="px-3 py-2.5">
                                                         {failed ? (

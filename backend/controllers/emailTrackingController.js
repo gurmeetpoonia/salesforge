@@ -158,7 +158,7 @@ const listEvents = asyncHandler(async (req, res) => {
 // Rates are based on UNIQUE emails (distinct messageId), so one email opened 5 times is one open
 // and the open rate can never go above 100%. Raw event counts are still returned for reference.
 const analytics = asyncHandler(async (req, res) => {
-  const [byType, topRecipients, totalSent, totalOpenEvents, totalClickEvents, totalOpened, uniqueClickRows] = await Promise.all([
+  const [byType, topRecipients, totalSent, totalOpenEvents, totalClickEvents, totalOpened, uniqueClickRows, totalReplied, topRepliedRecipients] = await Promise.all([
     prisma.emailEvent.groupBy({ by: ["type"], where: { orgId: req.orgId }, _count: { type: true } }),
     prisma.$queryRaw`SELECT recipient, COUNT(*)::int as total, SUM(CASE WHEN type = 'OPENED' THEN 1 ELSE 0 END)::int as opens FROM "email_events" WHERE "orgId" = ${req.orgId} AND recipient != 'unknown' GROUP BY recipient ORDER BY total DESC LIMIT 20`,
     prisma.emailEvent.count({ where: { orgId: req.orgId, type: "SENT" } }),
@@ -166,10 +166,13 @@ const analytics = asyncHandler(async (req, res) => {
     prisma.emailEvent.count({ where: { orgId: req.orgId, type: "CLICKED" } }),
     countOpenedEmails(prisma, req.orgId),
     prisma.$queryRaw`SELECT COUNT(DISTINCT "messageId")::int AS total FROM "email_events" WHERE "orgId" = ${req.orgId} AND type = 'CLICKED' AND "messageId" IS NOT NULL`,
+    prisma.emailEvent.count({ where: { orgId: req.orgId, type: "REPLIED" } }),
+    prisma.$queryRaw`SELECT recipient, COUNT(*)::int as replies FROM "email_events" WHERE "orgId" = ${req.orgId} AND type = 'REPLIED' AND recipient != 'unknown' GROUP BY recipient ORDER BY replies DESC, recipient ASC LIMIT 20`,
   ]);
   const totalClicked = Number(uniqueClickRows?.[0]?.total ?? totalClickEvents);
   const openRate = totalSent > 0 ? Math.min(100, Math.round((totalOpened / totalSent) * 100)) : 0;
   const clickRate = totalSent > 0 ? Math.min(100, Math.round((totalClicked / totalSent) * 100)) : 0;
+  const replyRate = totalSent > 0 ? Math.min(100, Math.round((totalReplied / totalSent) * 100)) : 0;
 
   // Advanced, cohort based analytics (funnel, reply rate, trend, best send time, hot leads, ...).
   // ?days=7|30|90 (default 30). Never breaks the basic numbers above: on any error `advanced` is null.
@@ -183,7 +186,8 @@ const analytics = asyncHandler(async (req, res) => {
   return response.success(res, {
     byType: byType.map((b) => ({ type: b.type, count: b._count.type })),
     topRecipients,
-    totalSent, totalOpened, totalClicked, openRate, clickRate,
+    topRepliedRecipients,
+    totalSent, totalOpened, totalClicked, totalReplied, openRate, clickRate, replyRate,
     totalOpenEvents, totalClickEvents,
     advanced,
   });

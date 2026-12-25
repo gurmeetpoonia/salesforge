@@ -6,6 +6,7 @@ const response = require("../utils/response");
 const { AppError } = require("../middleware/errorHandler");
 const { prisma } = require("../config/postgres");
 const { handleBounce } = require("../services/suppressionService");
+const { recordCampaignReply } = require("../services/emailReplyTrackingService");
 
 const verifySignature = (payload, signature, secret) => {
   const hmac = crypto.createHmac("sha256", secret).update(payload).digest("hex");
@@ -29,6 +30,44 @@ const incoming = asyncHandler(async (req, res) => {
   const { event, data } = req.body;
 
   if (event === "EMAIL_REPLIED") {
+  const payloadData = data || {};
+  if (payloadData.replyMessageId && (payloadData.inReplyTo || payloadData.references || payloadData.messageId)) {
+    const result = await recordCampaignReply(payloadData);
+    if (!result.duplicate) {
+      const replyEvent = await prisma.emailEvent.findUnique({ where: { id: result.eventId } });
+      try {
+        const { analyzeEmailReply } = require("../services/aiEmailService");
+        const leadId = replyEvent?.metadata?.leadId;
+        const lead = leadId
+          ? await prisma.lead.findUnique({
+              where: { id: Number(leadId) },
+              select: { name: true, companyName: true, jobTitle: true },
+            })
+          : null;
+        const analysis = await analyzeEmailReply({
+          replyBody: replyEvent?.metadata?.body || "",
+          leadName: lead?.name || "",
+          company: lead?.companyName || "",
+          jobTitle: lead?.jobTitle || "",
+        });
+        await prisma.emailEvent.update({
+          where: { id: result.eventId },
+          data: { metadata: { ...replyEvent.metadata, replyIntelligence: analysis } },
+        });
+      } catch (error) {
+        console.error("Reply intelligence failed:", error.message);
+      }
+    }
+    return response.success(res, {
+      received: true,
+      event,
+      duplicate: result.duplicate,
+      eventId: result.eventId,
+      campaignId: result.sentEvent.metadata?.campaignId || null,
+      at: new Date().toISOString(),
+    });
+  }
+
   const {
     orgId,
     recipient,
@@ -36,7 +75,7 @@ const incoming = asyncHandler(async (req, res) => {
     messageId,
     body,
     leadId,
-  } = data || {};
+  } = payloadData;
 
   if (!recipient || !body) {
     throw new AppError(
