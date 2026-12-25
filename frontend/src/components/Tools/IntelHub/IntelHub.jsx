@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useSearchParams, Link } from "react-router-dom";
 import {
   Search,
   Mail,
@@ -37,7 +37,7 @@ import {
   LayoutGrid,
   FileDown
 } from "lucide-react";
-import { intelService } from "../../../services";
+import { intelService, usageService } from "../../../services";
 import { useTheme } from "../../../context/ThemeContext";
 import { toast } from "sonner";
 
@@ -136,7 +136,8 @@ export default function IntelHub({ defaultModule = "email_intelligence" }) {
   const [results, setResults] = useState(null);
   const [historyItems, setHistoryItems] = useState([]);
   const [savedSearches, setSavedSearches] = useState([]);
-  const [apiLogs, setApiLogs] = useState({ totalCalls: 1240, maxQuota: 5000, usages: [] });
+  // Real plan usage from /usage/summary (searches meter + per-module breakdown).
+  const [planUsage, setPlanUsage] = useState(null);
 
   // Navigation tab in results view
   const [activeTab, setActiveTab] = useState("overview");
@@ -180,19 +181,18 @@ export default function IntelHub({ defaultModule = "email_intelligence" }) {
     }
   };
 
-  const loadApiUsageMetrics = () => {
-    // Generate realistic analytics for api metrics
-    setApiLogs({
-      totalCalls: 1245,
-      maxQuota: 5000,
-      usages: [
-        { label: "Email Intelligence", count: 420 },
-        { label: "Domain Intelligence", count: 310 },
-        { label: "Person Search", count: 215 },
-        { label: "IP Lookup", count: 180 },
-        { label: "Wappalyzer Detect", count: 120 }
-      ]
-    });
+  const loadApiUsageMetrics = async () => {
+    try {
+      const summary = await usageService.summary();
+      setPlanUsage({
+        plan: summary.plan,
+        period: summary.period,
+        searches: summary.usage?.searches || { used: 0, limit: null, remaining: null, percent: 0, unlimited: true, exceeded: false },
+        breakdown: summary.searchBreakdown || [],
+      });
+    } catch (e) {
+      console.error(e);
+    }
   };
 
   const handleSearchSubmit = (e) => {
@@ -206,6 +206,10 @@ export default function IntelHub({ defaultModule = "email_intelligence" }) {
   };
 
   const triggerSearch = async (modId, searchVal) => {
+    if (planUsage?.searches?.exceeded) {
+      toast.error("Monthly search limit reached. Upgrade your plan to keep searching.");
+      return;
+    }
     setLoading(true);
     setResults(null);
     try {
@@ -217,8 +221,10 @@ export default function IntelHub({ defaultModule = "email_intelligence" }) {
       setResults(res.results || res);
       toast.success("Intelligence data resolved successfully.");
       loadHistory();
+      loadApiUsageMetrics();
     } catch (err) {
       toast.error(err?.normalized?.message || "Search failed.");
+      if (err?.response?.status === 402) loadApiUsageMetrics();
     } finally {
       setLoading(false);
     }
@@ -441,6 +447,7 @@ export default function IntelHub({ defaultModule = "email_intelligence" }) {
             <p className={`text-sm ${isDark ? "text-slate-400" : "text-slate-500"}`}>{currentModule.desc}</p>
           </div>
           <div className="flex items-center gap-2">
+            {renderUsageChip()}
             <button
               onClick={() => setIsFilterOpen(!isFilterOpen)}
               className={`p-2.5 rounded-lg border flex items-center gap-2 text-xs font-semibold transition-all duration-200 ${
@@ -1337,15 +1344,45 @@ export default function IntelHub({ defaultModule = "email_intelligence" }) {
     );
   }
 
+  function renderUsageChip() {
+    const m = planUsage?.searches;
+    if (!m) return null;
+    const warn = !m.unlimited && m.percent >= 80;
+    const tone = m.exceeded
+      ? "border-red-500/40 text-red-400"
+      : warn
+        ? "border-amber-500/40 text-amber-400"
+        : isDark ? "border-slate-800 text-slate-300" : "border-slate-200 text-slate-600";
+    return (
+      <Link
+        to="/usage"
+        title={`${planUsage.plan} plan · ${planUsage.period}`}
+        className={`px-3 py-2 rounded-lg border text-xs font-semibold flex items-center gap-2 ${tone} ${isDark ? "bg-slate-900" : "bg-white"}`}
+      >
+        <span>Searches</span>
+        <span className="font-bold">{m.unlimited ? `${m.used} used · Unlimited` : `${m.used} / ${m.limit}`}</span>
+      </Link>
+    );
+  }
+
   function renderApiUsage() {
-    const usages = apiLogs.usages;
+    const m = planUsage?.searches;
+    if (!m) {
+      return <div className="text-sm text-slate-400">Loading plan usage…</div>;
+    }
+    const breakdown = planUsage.breakdown;
+    const maxCount = Math.max(1, ...breakdown.map((b) => b.count));
+    const labelFor = (id) =>
+      MODULE_GROUPS.flatMap((g) => g.modules).find((mod) => mod.id === id)?.name || id;
+    const barColor = m.exceeded ? "#ef4444" : m.percent >= 80 ? "#f59e0b" : "#14b8a6";
     return (
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        
-        {/* API Quota Circle */}
+
+        {/* Plan search quota */}
         <div className={`p-6 rounded-2xl border ${isDark ? "bg-slate-900/40 border-slate-800/80" : "bg-white border-slate-200"} flex flex-col items-center text-center justify-center`}>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-4">Total API Quotas</h3>
-          
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">Monthly Searches</h3>
+          <p className="text-[11px] text-slate-500 mb-4">{planUsage.plan} plan · {planUsage.period}</p>
+
           <div className="relative flex items-center justify-center h-32 w-32">
             <svg className="w-full h-full transform -rotate-90">
               <circle cx="64" cy="64" r="50" fill="transparent" stroke={isDark ? "#1e293b" : "#f1f5f9"} strokeWidth="10" />
@@ -1354,38 +1391,53 @@ export default function IntelHub({ defaultModule = "email_intelligence" }) {
                 cy="64"
                 r="50"
                 fill="transparent"
-                stroke="#14b8a6"
+                stroke={barColor}
                 strokeWidth="10"
                 strokeDasharray="314"
-                strokeDashoffset={314 - (314 * apiLogs.totalCalls) / apiLogs.maxQuota}
+                strokeDashoffset={314 - (314 * (m.unlimited ? 0 : m.percent)) / 100}
                 strokeLinecap="round"
               />
             </svg>
             <div className="absolute flex flex-col items-center">
-              <span className="text-xl font-extrabold text-teal-400">{apiLogs.totalCalls}</span>
-              <span className="text-[9px] uppercase font-bold text-slate-500">/ {apiLogs.maxQuota}</span>
+              <span className="text-xl font-extrabold" style={{ color: barColor }}>{m.used}</span>
+              <span className="text-[9px] uppercase font-bold text-slate-500">{m.unlimited ? "Unlimited" : `/ ${m.limit}`}</span>
             </div>
           </div>
-          <span className="text-[11px] font-semibold text-emerald-400 mt-4">24.9% Credits Consumed</span>
+          <span className="text-[11px] font-semibold mt-4" style={{ color: barColor }}>
+            {m.unlimited
+              ? "No search limit on this plan"
+              : m.exceeded
+                ? "Limit reached"
+                : `${m.remaining} searches left (${m.percent}% used)`}
+          </span>
+          {!m.unlimited && m.percent >= 80 && (
+            <Link to="/billing" className="mt-3 text-[11px] font-bold text-teal-400 underline">
+              Upgrade plan
+            </Link>
+          )}
         </div>
 
-        {/* Categories Bar Check */}
+        {/* Searches by module (this month) */}
         <div className={`p-6 md:col-span-2 rounded-2xl border ${isDark ? "bg-slate-900/40 border-slate-800/80" : "bg-white border-slate-200"} space-y-4`}>
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Endpoint Access Breakdowns</h3>
-          
-          <div className="space-y-3">
-            {usages.map((u, i) => (
-              <div key={i} className="space-y-1.5">
-                <div className="flex justify-between text-[11px] font-semibold">
-                  <span className="text-slate-300">{u.label}</span>
-                  <span>{u.count} / 1000 limit</span>
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">Searches by Module (this month)</h3>
+
+          {breakdown.length === 0 ? (
+            <p className="text-sm text-slate-400">No searches yet this month.</p>
+          ) : (
+            <div className="space-y-3">
+              {breakdown.map((u) => (
+                <div key={u.module} className="space-y-1.5">
+                  <div className="flex justify-between text-[11px] font-semibold">
+                    <span className="text-slate-300">{labelFor(u.module)}</span>
+                    <span>{u.count}</span>
+                  </div>
+                  <div className="w-full h-2 bg-slate-850 rounded-full overflow-hidden">
+                    <div className="h-full bg-teal-500 rounded-full" style={{ width: `${(u.count / maxCount) * 100}%` }} />
+                  </div>
                 </div>
-                <div className="w-full h-2 bg-slate-850 rounded-full overflow-hidden">
-                  <div className="h-full bg-teal-500 rounded-full" style={{ width: `${(u.count / 1000) * 100}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
 
       </div>

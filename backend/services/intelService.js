@@ -263,7 +263,14 @@ Search query: "${query}"
 Module type: "${module}"
 Search Data: ${JSON.stringify(result.data)}
 `;
-    result.ai = await generateAiInsights(aiPrompt);
+    // AI insights are optional: a missing/failed Gemini key must not fail the
+    // whole search (the search data itself is already resolved above).
+    try {
+      result.ai = await generateAiInsights(aiPrompt);
+    } catch (err) {
+      console.warn("[intel] AI insights skipped:", err.message);
+      result.ai = null;
+    }
   }
 
   return result;

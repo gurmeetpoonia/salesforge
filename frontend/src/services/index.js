@@ -114,7 +114,7 @@ export const savedSearchService = {
 export const analyticsService = {
   global: () => unwrap(api.get("/analytics/global")),
   me: () => unwrap(api.get("/analytics/me")),
-  insights: () => unwrap(api.get("/analytics/insights")),
+  insights: (params) => unwrap(api.get("/analytics/insights", { params })),
   funnel: () => unwrap(api.get("/analytics/funnel")),
   timeseries: (days) => unwrap(api.get("/analytics/timeseries", { params: { days } })),
 };
@@ -461,6 +461,17 @@ export const ticketService = {
   metrics: () => unwrap(api.get("/tickets/metrics")),
 };
 
+export const inboxService = {
+  list: (params) => unwrap(api.get("/inbox", { params })),
+  get: (id) => unwrap(api.get(`/inbox/${id}`)),
+  sync: () => unwrap(api.post("/inbox/sync", {}, { timeout: 60000 })),
+  summary: () => unwrap(api.get("/inbox", { params: { limit: 1 } })),
+  markRead: (id, read = true) => unwrap(api.post(`/inbox/${id}/read`, { read })),
+  markAllRead: () => unwrap(api.post("/inbox/read-all", {})),
+  setLabel: (id, label) => unwrap(api.patch(`/inbox/${id}/label`, { label })),
+  reply: (id, body, subject) => unwrap(api.post(`/inbox/${id}/reply`, { body, subject }, { timeout: 60000 })),
+};
+
 export const campaignService = {
   list: (params) => unwrapList(api.get("/campaigns", { params })),
   previewAudience: (audience) => unwrap(api.post("/campaigns/audience-preview", { audience })),
@@ -476,6 +487,7 @@ export const campaignService = {
   metrics: () => unwrap(api.get("/campaigns/metrics")),
   generateEmail: (data) => unwrap(api.post("/ai/generate-campaign-email", data)),
   optimization: () => unwrap(api.get("/campaigns/optimization")),
+  engagementProbability: (params) => unwrap(api.get("/campaigns/engagement-probability", { params })),
   getLeads: (id) => unwrap(api.get(`/campaigns/${id}/leads`)),
 };
 
@@ -522,6 +534,11 @@ export const suppressionService = {
     unwrap(api.get("/suppressions/public/unsubscribe", { params: { token } })),
   confirmUnsubscribe: (token) =>
     unwrap(api.post("/suppressions/public/unsubscribe", { token })),
+  validateComplaintToken: (token) =>
+    unwrap(api.get("/suppressions/public/complaint", { params: { token } })),
+  confirmComplaint: (token, payload = {}) =>
+    unwrap(api.post("/suppressions/public/complaint", { token, ...payload })),
+  stats: () => unwrap(api.get("/suppressions/stats")),
   list: (params) => unwrapList(api.get("/suppressions", { params })),
   add: (data) => unwrap(api.post("/suppressions", data)),
   remove: (id) => unwrap(api.delete(`/suppressions/${id}`)),

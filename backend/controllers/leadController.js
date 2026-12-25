@@ -134,7 +134,7 @@ const createLead = asyncHandler(async (req, res) => {
     type: "LEAD_CREATED",
     category: "lead",
     message: `Lead ${lead.name} added to your pipeline.`,
-    link: `/app/leads/${lead.id}`,
+    link: `/leads/${lead.id}`,
     metadata: { leadId: lead.id, leadName: lead.name },
   }).catch(console.error);
 
@@ -288,7 +288,11 @@ const getLeadById = asyncHandler(async (req, res) => {
   });
 });
 
-const enrichLead = asyncHandler(async (req, res) => {
+// Enrichments still running, per org, so parallel requests cannot pass the daily limit.
+// Held in memory: covers a single backend instance.
+const enrichInFlight = new Map();
+
+const runEnrichment = async (req, res, ahead) => {
   const leadId = Number(req.params.id);
   const lead = await prisma.lead.findFirst({
     where: { id: leadId, orgId: req.orgId },
@@ -301,7 +305,7 @@ const enrichLead = asyncHandler(async (req, res) => {
   // Credit guard: stop before any external service is called.
   const { enrichDailyLimit, enrichUsedToday } = require("./integrationController");
   const dailyLimit = enrichDailyLimit();
-  if (dailyLimit > 0 && (await enrichUsedToday(req.orgId)) >= dailyLimit) {
+  if (dailyLimit > 0 && (await enrichUsedToday(req.orgId)) + ahead >= dailyLimit) {
     throw new AppError(`Daily enrichment limit reached (${dailyLimit} per day). Try again tomorrow or ask an admin to raise ENRICH_DAILY_LIMIT.`, 429);
   }
 
@@ -355,6 +359,9 @@ const enrichLead = asyncHandler(async (req, res) => {
   });
 
   const appliedCount = Object.keys(fieldUpdates).length;
+  await require("../services/activityNotifications").activity("LEAD_ENRICHED", {
+    userId: req.user.id, orgId: req.orgId, leadId: lead.id, name: lead.name, count: appliedCount,
+  }, prisma);
   recordActivity({
     leadId: lead.id,
     userId: req.user.id,
@@ -374,7 +381,7 @@ const enrichLead = asyncHandler(async (req, res) => {
   }).catch(console.error);
 
   incrementUsage({ userId: req.user.id, orgId: req.orgId, resource: "searches" }).catch(console.error);
-  recordAudit({
+  await recordAudit({
     userId: req.user.id,
     orgId: req.orgId,
     action: "lead.enrich",
@@ -391,6 +398,18 @@ const enrichLead = asyncHandler(async (req, res) => {
     ...updatedLead,
     enrichment: enrichmentPayload,
   });
+};
+
+const enrichLead = asyncHandler(async (req, res) => {
+  const ahead = enrichInFlight.get(req.orgId) || 0;
+  enrichInFlight.set(req.orgId, ahead + 1);
+  try {
+    return await runEnrichment(req, res, ahead);
+  } finally {
+    const left = enrichInFlight.get(req.orgId) - 1;
+    if (left) enrichInFlight.set(req.orgId, left);
+    else enrichInFlight.delete(req.orgId);
+  }
 });
 
 const updateLead = asyncHandler(async (req, res) => {
@@ -471,7 +490,7 @@ const updateLead = asyncHandler(async (req, res) => {
         type: "LEAD_UPDATED",
         category: "lead",
         message: `Lead ${lead.name} was updated by ${req.user.name}.`,
-        link: `/app/leads/${lead.id}`,
+        link: `/leads/${lead.id}`,
         metadata: { leadId: lead.id, leadName: lead.name, changes: changes.map(c => c.field) },
       }).catch(console.error);
     }
@@ -504,26 +523,39 @@ const deleteLead = asyncHandler(async (req, res) => {
     type: "LEAD_DELETED",
     category: "lead",
     message: `Lead ${lead.name} was deleted.`,
-    link: "/app/leads",
+    link: "/leads",
     metadata: { leadId: lead.id, leadName: lead.name },
   }).catch(console.error);
   return response.success(res, { message: "Lead deleted." });
 });
 
 const bulkUpdate = asyncHandler(async (req, res) => {
-  const { ids, status, assignedToId, tagId } = req.body;
+  const { ids, status, assignedToId, tagId, removeTagId } = req.body;
   if (!Array.isArray(ids) || !ids.length) throw new AppError("ids must be a non-empty array.", 400);
+  const numericIds = ids.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+  const orgLeads = await prisma.lead.findMany({
+    where: { id: { in: numericIds }, orgId: req.orgId },
+    select: { id: true },
+  });
+  const scopedIds = orgLeads.map((l) => l.id);
   const data = {};
   if (status) data.status = status;
   if (assignedToId !== undefined) data.assignedToId = assignedToId ? Number(assignedToId) : null;
-  const result = await prisma.lead.updateMany({
-    where: { id: { in: ids.map(Number) }, orgId: req.orgId },
-    data,
-  });
-  if (tagId) {
+  const result = Object.keys(data).length
+    ? await prisma.lead.updateMany({
+        where: { id: { in: scopedIds }, orgId: req.orgId },
+        data,
+      })
+    : { count: scopedIds.length };
+  if (tagId && scopedIds.length) {
     await prisma.leadTag.createMany({
-      data: ids.map((id) => ({ leadId: Number(id), tagId: Number(tagId) })),
+      data: scopedIds.map((id) => ({ leadId: id, tagId: Number(tagId) })),
       skipDuplicates: true,
+    });
+  }
+  if (removeTagId && scopedIds.length) {
+    await prisma.leadTag.deleteMany({
+      where: { leadId: { in: scopedIds }, tagId: Number(removeTagId) },
     });
   }
 
@@ -546,6 +578,9 @@ const bulkUpdate = asyncHandler(async (req, res) => {
     entityType: "Lead",
     metadata: { count: result.count, status, assignedToId, tagId },
   });
+  if (result.count && (Object.keys(data).length || tagId || removeTagId)) await require("../services/activityNotifications").activity("LEADS_UPDATED", {
+    userId: req.user.id, orgId: req.orgId, count: result.count,
+  });
   return response.success(res, { updated: result.count });
 });
 
@@ -561,6 +596,9 @@ const bulkDelete = asyncHandler(async (req, res) => {
     action: "lead.bulk_delete",
     entityType: "Lead",
     metadata: { count: result.count },
+  });
+  if (result.count) await require("../services/activityNotifications").activity("LEADS_DELETED", {
+    userId: req.user.id, orgId: req.orgId, count: result.count,
   });
   return response.success(res, { deleted: result.count });
 });

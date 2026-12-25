@@ -218,6 +218,9 @@ const saveIngest = asyncHandler(async (req, res) => {
   }
   state.rows = [...state.rows, ...handled.map((r) => r.row)];
   await kvSet(`ingest-saved:${jobId}`, state);
+  if (result.created) await require("../services/activityNotifications").activity("LEADS_IMPORTED", {
+    orgId: req.orgId, userId: req.user.id, count: result.created,
+  });
   return response.success(res, { ...result, savedRows: state.rows });
 });
 

@@ -1,5 +1,8 @@
 
 const axios = require("axios");
+const { cleanMailText } = require("../utils/mailText");
+const { fillSenderName } = require("../utils/placeholders");
+const { briefInstruction, PLAIN_TEXT_RULE, QUALITY_BAR } = require("../utils/draftBrief");
 const { GoogleGenAI } = require("@google/genai");
 
 const AI_URL = process.env.AI_URL;
@@ -154,6 +157,7 @@ exports.personalizeCampaignEmail = async ({
   audienceContext,
   stepNumber,
   selectedDraft,
+  senderName,
 }) => {
   try {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -198,13 +202,21 @@ Location: ${location || ""}
 Lead Status: ${leadStatus || ""}
 Lead Score: ${leadScore ?? ""}
 
+Sender (the person who signs the email): ${senderName || "not available"}
+
 Rules:
 - Generate a concise, natural, professional B2B email for THIS lead.
 - Use the audience type and audience context/conditions to make the message relevant to this specific campaign audience.
 - Use only the lead data and audience context supplied above as factual information.
 - Never invent achievements, products, pain points, customers, numbers, relationships, reasons for status changes, or other facts.
 - Make the wording meaningfully personalized to the available lead data.
+- Start with a greeting that uses the lead's real name (for example "Hi Asha,"). If the name is empty, use "Hello,".
+- Use proper formatting: short paragraphs separated by a blank line, a closing line, then the signature.
+- Sign the email with the sender name above. If it says "not available", end with the closing line only. NEVER write placeholders such as [Your Name], [Name], [Company] or {{name}}.
 - Include a clear but non-pushy call to action.
+- Links: if the approved draft contains a URL, keep it in the email exactly as written (same characters, plain text, no shortening, no markdown). Never invent, change or add any other URL. If the approved draft has no URL, include no URL.
+- ${PLAIN_TEXT_RULE}
+- ${QUALITY_BAR}
 - Return ONLY valid JSON with exactly two string fields: "subject" and "body".
 - Do not include markdown fences or explanations.
 - The body should be ready to send as HTML-safe plain email text.`;
@@ -234,8 +246,8 @@ Rules:
     }
 
     return {
-      subject: parsed.subject.trim(),
-      body: parsed.body.trim(),
+      subject: cleanMailText(parsed.subject),
+      body: fillSenderName(cleanMailText(parsed.body), senderName),
     };
   } catch (error) {
     console.error("AI Campaign Personalization error:", error.message);
@@ -686,7 +698,7 @@ Rules:
   }
 };
 
-exports.generateCampaignDraftOptions = async ({ campaignName, prompt, tone, goal, valueProposition, audienceLabel, lead }) => {
+exports.generateCampaignDraftOptions = async ({ campaignName, prompt, draftBrief, tone, goal, valueProposition, audienceLabel, lead, senderName }) => {
   if (!process.env.GEMINI_API_KEY) throw new Error("Gemini is not configured: GEMINI_API_KEY is missing");
 
   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
@@ -695,13 +707,18 @@ exports.generateCampaignDraftOptions = async ({ campaignName, prompt, tone, goal
   const requestPrompt = `Create exactly two distinct B2B outreach email alternatives for a campaign.
   Campaign: ${campaignName || "Untitled campaign"}
   Audience: ${audienceLabel || "Selected leads"}
+  ${briefInstruction(draftBrief)}
   User prompt / keywords: ${prompt || "Write relevant, concise outreach"}
   Tone: ${tone || "professional"}
   Goal: ${goal || "replies"}
   Value proposition: ${valueProposition || "Not specified"}
   Representative lead context (use only facts supplied; do not invent): name=${safeLead.name || "unknown"}, company=${safeLead.companyName || safeLead.company || "unknown"}, job title=${safeLead.jobTitle || "unknown"}, industry=${safeLead.industry || "unknown"}, location=${safeLead.location || "unknown"}.
+  Sender (signs the email): ${senderName || "not available"}.
+  Formatting: start with a greeting using the lead's real name (if the name is unknown, use "Hello,"), use short paragraphs separated by a blank line, then a closing line and the signature. Sign with the sender name; if it is not available, end with the closing line only. Never write [Your Name], [Name] or similar placeholders.
   Return ONLY JSON: {"drafts":[{"subject":"...","body":"..."},{"subject":"...","body":"..."}]}.
-  Both drafts must have different angles, a clear but non-pushy CTA, and plain text bodies. Do not include markdown fences, placeholders, or unsupported claims.`;
+  Both drafts must have different angles, a clear but non-pushy CTA, and plain text bodies. Do not include markdown fences, placeholders, or unsupported claims.
+  ${PLAIN_TEXT_RULE}
+  ${QUALITY_BAR}`;
 
   try {
     const response = await generateWithRetry(ai, {
@@ -719,8 +736,8 @@ exports.generateCampaignDraftOptions = async ({ campaignName, prompt, tone, goal
     }
 
     const drafts = parsed.drafts.slice(0, 2).map((draft) => ({
-      subject: String(draft?.subject || "").trim(),
-      body: String(draft?.body || "").trim(),
+      subject: cleanMailText(draft?.subject),
+      body: fillSenderName(cleanMailText(draft?.body), senderName),
     }));
 
     if (drafts.some((draft) => !draft.subject || !draft.body)) {

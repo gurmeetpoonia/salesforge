@@ -246,6 +246,7 @@ const findLeads = asyncHandler(async (req, res) => {
   try {
     job = await findLeadsQueue.add("poll-fastapi", {
       fastapiJobId,
+      userId: req.user.id,
       orgId: req.orgId,
       searchType,
       slotKey: claimedKey,
@@ -357,7 +358,7 @@ const getFindLeadsStatus = asyncHandler(async (req, res) => {
 
 // 3. POST /api/leads/find/:jobId/confirm
 const confirmFindLeads = asyncHandler(async (req, res) => {
-  const { selectedLeads } = req.body;
+  const { selectedLeads, addToSelectedList = true } = req.body;
 
   if (!Array.isArray(selectedLeads)) {
     throw new AppError("selectedLeads must be an array", 400);
@@ -366,6 +367,36 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
   const results = {
     created: [],
     skipped: [],
+    selectedLeadIds: [],
+  };
+
+  let selectedTag = null;
+  const attachToSelectedList = async (leadId) => {
+    if (!addToSelectedList || !leadId) return;
+    try {
+      if (!selectedTag) {
+        selectedTag = await prisma.tag.upsert({
+          where: { orgId_slug: { orgId: req.orgId, slug: "selected-leads" } },
+          update: {},
+          create: {
+            orgId: req.orgId,
+            userId: req.user.id,
+            name: "Selected Leads",
+            slug: "selected-leads",
+            color: "#00b5ad",
+          },
+        });
+      }
+      await prisma.leadTag.createMany({
+        data: [{ leadId, tagId: selectedTag.id }],
+        skipDuplicates: true,
+      });
+      if (!results.selectedLeadIds.includes(leadId)) {
+        results.selectedLeadIds.push(leadId);
+      }
+    } catch (selErr) {
+      console.error("Failed to attach Selected Leads tag:", selErr.message);
+    }
   };
 
   for (const item of selectedLeads) {
@@ -422,8 +453,11 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
     }
 
     // Extract and validate the email independently on the backend.
+    const rawEmailSource = [item["HR EMAIL"], hrContact]
+      .filter((v) => v && !/^not\s*disclosed$/i.test(String(v).trim()))
+      .join(" ");
     const { email: parsedEmail, reason } =
-      parseHrEmail(hrContact);
+      parseHrEmail(rawEmailSource || hrContact);
 
     if (!parsedEmail) {
       const hasPhone = /\d{8,}/.test(String(item["HR PHONE"] || ""));
@@ -441,6 +475,11 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
     const jobTitle = item["JOB TITLE"] || null;
     const location = item["AREA / LOCATION"] || null;
     const score = item["SCORE"] || 0;
+    const rawPhone = String(item["HR PHONE"] || "").trim();
+    const phone =
+      rawPhone && !/^not\s*disclosed$/i.test(rawPhone)
+        ? rawPhone
+        : (hrContact.match(/(?:\+?91[\s-]?)?[6-9]\d{9}/)?.[0] || null);
 
     // Use the HR person's own name (e.g. "Priyanka Pandita"); fall back to "HR — Company".
     const hrName = String(item["HR NAME"] || "").trim();
@@ -475,6 +514,9 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
       });
 
       if (existing) {
+        if (existing.orgId === req.orgId) {
+          await attachToSelectedList(existing.id);
+        }
         results.skipped.push({
           item,
           reason: "Lead with this email already exists",
@@ -486,6 +528,7 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
         data: {
           name: leadName,
           email: parsedEmail,
+          phone,
           companyName,
           jobTitle,
           location,
@@ -497,6 +540,7 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
           addedById: req.user.id,
         },
       });
+      await attachToSelectedList(lead.id);
 
       await recordActivity({
         leadId: lead.id,
@@ -543,6 +587,9 @@ const confirmFindLeads = asyncHandler(async (req, res) => {
     console.error("Could not mark Find Leads candidates as added:", markErr.message);
   }
 
+  if (results.created.length) await require("../services/activityNotifications").activity("LEADS_IMPORTED", {
+    userId: req.user.id, orgId: req.orgId, count: results.created.length,
+  });
   return response.success(res, results);
 });
 

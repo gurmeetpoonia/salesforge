@@ -55,4 +55,28 @@ const currentPeriod = () => {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
 };
 
-module.exports = { PLAN_LIMITS, getPlan, checkLimit, currentPeriod };
+// Turns a raw (used, limit) pair into what the UI needs. Infinity does not
+// survive JSON (it becomes null), so unlimited plans are flagged explicitly.
+const meter = (used, limit) => {
+  const unlimited = limit === undefined || limit === null || limit === Infinity;
+  const safeUsed = Math.max(0, Number(used) || 0);
+  if (unlimited) {
+    return { used: safeUsed, limit: null, remaining: null, percent: 0, unlimited: true, exceeded: false };
+  }
+  return {
+    used: safeUsed,
+    limit,
+    remaining: Math.max(0, limit - safeUsed),
+    percent: limit > 0 ? Math.min(100, Math.round((safeUsed / limit) * 100)) : 100,
+    unlimited: false,
+    exceeded: safeUsed >= limit,
+  };
+};
+
+// First instant of the current usage period (UTC month), for date-range queries.
+const periodStart = () => {
+  const d = new Date();
+  return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+};
+
+module.exports = { PLAN_LIMITS, getPlan, checkLimit, currentPeriod, meter, periodStart };

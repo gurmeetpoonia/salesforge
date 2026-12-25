@@ -597,6 +597,8 @@ model AnalyticsEvent {
 }
 
 model Notification {
+  orgId     Int?
+  eventKey  String?   @unique
   id        Int       @id @default(autoincrement())
   userId    Int
   type      String
@@ -612,6 +614,7 @@ model Notification {
   @@index([userId])
   @@index([type])
   @@index([is_read])
+  @@index([userId, orgId, createdAt])
   @@map("notifications")
 }
 
@@ -1525,4 +1528,5 @@ enum SuppressionReason {
   UNSUBSCRIBED
   BOUNCED
   MANUAL_DNC
+  COMPLAINT
 }

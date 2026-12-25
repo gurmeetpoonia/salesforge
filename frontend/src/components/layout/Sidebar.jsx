@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import {
   Database, Globe, LayoutDashboard, Link2, LogOut, Mail, Settings, Users,
@@ -9,12 +9,12 @@ import {
   MessageCircle, Ticket, Megaphone, Heart, Brain, Ban, X, Inbox,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
+import { inboxService } from "@/services";
 import "./sidebar.css";
 
 const NAV = [
   { name: "Admin Portal", icon: Shield, path: "/admin-dashboard", adminOnly: true },
   { name: "Dashboard", icon: LayoutDashboard, path: "/dashboard" },
-  { name: "Inbox", icon: Inbox, path: "/inbox" },
   { name: "Insights", icon: BarChart3, path: "/insights" },
   { name: "Leads", icon: Briefcase, path: "/leads" },
   { name: "Deals", icon: TrendingUp, path: "/deals" },
@@ -53,6 +53,7 @@ const NAV = [
   ]},
   { name: "Marketing", icon: null, children: [
     { name: "Campaigns", icon: Megaphone, path: "/campaigns" },
+    { name: "Inbox", icon: Inbox, path: "/inbox" },
     { name: "Health scores", icon: Heart, path: "/health-scores" },
     { name: "AI insights", icon: Brain, path: "/ai-insights" },
   ]},
@@ -79,6 +80,30 @@ const Sidebar = ({ isMobileOpen, onMobileClose }) => {
   const location = useLocation();
   const { user, logout, isAdmin } = useAuth();
   const [isExpanded, setIsExpanded] = useState(false);
+  const [inboxUnread, setInboxUnread] = useState(0);
+
+  // Unread replies badge on the Inbox menu item. Refreshes every minute and
+  // whenever the Inbox page reports a change (window event "inbox:changed").
+  useEffect(() => {
+    if (!user) return undefined;
+    let cancelled = false;
+    const refresh = async () => {
+      try {
+        const data = await inboxService.summary();
+        if (!cancelled) setInboxUnread(Number(data?.summary?.unread) || 0);
+      } catch {
+        /* the badge is optional, ignore errors */
+      }
+    };
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    window.addEventListener("inbox:changed", refresh);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener("inbox:changed", refresh);
+    };
+  }, [user]);
 
   const handleLogout = async () => {
     await logout();
@@ -148,6 +173,14 @@ const Sidebar = ({ isMobileOpen, onMobileClose }) => {
                         <child.icon className={`h-4 w-4 shrink-0 ${isExpanded || isMobileOpen ? "mr-2" : ""}`} />
                       )}
                       {(isExpanded || isMobileOpen) && <span className="truncate">{child.name}</span>}
+                      {child.path === "/inbox" && inboxUnread > 0 &&
+                        ((isExpanded || isMobileOpen) ? (
+                          <span className="ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                            {inboxUnread > 99 ? "99+" : inboxUnread}
+                          </span>
+                        ) : (
+                          <span className="absolute right-2 top-1.5 h-2.5 w-2.5 rounded-full bg-red-500" />
+                        ))}
                     </button>
                   );
                 })}
@@ -171,7 +204,15 @@ const Sidebar = ({ isMobileOpen, onMobileClose }) => {
             >
               {item.icon && <item.icon className={`h-5 w-5 shrink-0 ${isExpanded || isMobileOpen ? "mr-3" : ""}`} />}
               {(isExpanded || isMobileOpen) && <span className="truncate">{item.name}</span>}
-              {isActive && (isExpanded || isMobileOpen) && (
+              {item.path === "/inbox" && inboxUnread > 0 &&
+                ((isExpanded || isMobileOpen) ? (
+                  <span className="ml-auto inline-flex min-w-[20px] items-center justify-center rounded-full bg-red-500 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-white">
+                    {inboxUnread > 99 ? "99+" : inboxUnread}
+                  </span>
+                ) : (
+                  <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-red-500" />
+                ))}
+              {isActive && (isExpanded || isMobileOpen) && !(item.path === "/inbox" && inboxUnread > 0) && (
                 <span className="ml-auto h-2.5 w-2.5 rounded-full bg-teal-500 dark:bg-teal-400" />
               )}
             </button>

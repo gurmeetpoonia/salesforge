@@ -1,5 +1,5 @@
-﻿import React, { useEffect, useMemo, useState } from "react";
-import { campaignService, tagService, savedSearchService } from "@/services";
+import React, { useEffect, useMemo, useState } from "react";
+import { campaignService, tagService, savedSearchService, leadService } from "@/services";
 import { UptoButton } from "@/components/UI/UptoHooks";
 import {
   ArrowRight,
@@ -17,6 +17,16 @@ import {
   Copy,
 } from "lucide-react";
 import { toast } from "sonner";
+import { scoreDraftMail, rankDrafts, displayScore } from "../../utils/scoreDraftMail";
+import DraftScoreBreakdown from "../../components/campaign/DraftScoreBreakdown";
+import CampaignSchedulePicker, {
+  computeScheduledDateTime,
+  formatSlotBadge,
+  getDefaultSlotDate,
+  getLocalDateTimeString,
+} from "../../components/campaign/CampaignSchedulePicker";
+import { cleanMailText } from "../../utils/mailText";
+import { normalizeDestinationUrl, promptNeedsLink, splitTextWithLinks } from "../../utils/draftLinks";
 
 const statuses = [
   "new",
@@ -60,6 +70,25 @@ const parseAudience = (raw) => {
   return raw;
 };
 
+// Shows a draft as text where every http(s) link is a real clickable link (opens in a new tab).
+const LinkedText = ({ text }) =>
+  splitTextWithLinks(text).map((part, i) =>
+    part.type === "link" ? (
+      <a
+        key={i}
+        href={part.value}
+        target="_blank"
+        rel="noopener noreferrer nofollow"
+        onClick={(e) => e.stopPropagation()}
+        className="break-all font-medium text-teal-600 underline underline-offset-2 hover:text-teal-500 dark:text-teal-300"
+      >
+        {part.value}
+      </a>
+    ) : (
+      <React.Fragment key={i}>{part.value}</React.Fragment>
+    ),
+  );
+
 const renderTemplateWithLead = (text, lead) => {
   if (!text) return "";
   const fullName = (lead?.name || "Alex Morgan").trim();
@@ -78,93 +107,17 @@ const renderTemplateWithLead = (text, lead) => {
     .replace(/\{\{\s*company\s*\}\}/gi, companyName)
     .replace(/\{\{\s*email\s*\}\}/gi, email);
 };
-function scoreDraftMail(subject = "", body = "") {
-  const cleanSubject = String(subject ?? "").trim();
-  const cleanBody = String(body ?? "").trim();
 
-  if (!cleanSubject && !cleanBody) {
-    return { score: 0, label: "Empty", reasons: ["Subject and body are empty"] };
-  }
-
-  let score = 40;
-  const reasons = [];
-
-  // 1. Subject line check (ideal: 20-60 chars)
-  if (cleanSubject.length >= 15 && cleanSubject.length <= 65) {
-    score += 15;
-    reasons.push("Good subject length");
-  } else if (cleanSubject.length > 0) {
-    score += 7;
-    reasons.push(cleanSubject.length < 15 ? "Subject is a bit short" : "Subject is a bit long");
-  } else {
-    reasons.push("Missing subject line");
-  }
-
-  // 2. Body word count check (ideal cold email: 45-140 words)
-  const words = cleanBody.split(/\s+/).filter(Boolean);
-  const wordCount = words.length;
-  if (wordCount >= 40 && wordCount <= 150) {
-    score += 20;
-    reasons.push("Ideal email length");
-  } else if (wordCount >= 20 && wordCount < 40) {
-    score += 12;
-    reasons.push("Slightly short body");
-  } else if (wordCount > 150 && wordCount <= 220) {
-    score += 10;
-    reasons.push("Slightly lengthy body");
-  } else if (wordCount > 0) {
-    score += 4;
-    reasons.push(wordCount < 20 ? "Body too short" : "Body too long");
-  }
-
-  // 3. Personalization check ({{name}}, {{companyName}}, or personalized greeting)
-  const combined = `${cleanSubject} ${cleanBody}`;
-  const hasPlaceholder = /\{\{\s*(name|firstName|company|companyName|role|title)\s*\}\}/i.test(combined);
-  const hasGreeting = /\b(hi|hello|hey)\s+[a-zA-Z{]/i.test(cleanBody);
-  if (hasPlaceholder || hasGreeting) {
-    score += 12;
-    reasons.push("Personalized greeting/tokens");
-  } else {
-    reasons.push("Add personalization");
-  }
-
-  // 4. Clear Call-to-Action / Question check
-  const hasQuestionOrCta =
-    /\?/.test(cleanBody) ||
-    /\b(open to|quick chat|15[- ]min|schedule|connect|discuss|reply|let me know|thoughts)\b/i.test(cleanBody);
-  if (hasQuestionOrCta) {
-    score += 13;
-    reasons.push("Clear call-to-action");
-  } else {
-    reasons.push("Add a clear question or CTA");
-  }
-
-  // 5. Spam trigger penalties
-  const spamMatches = combined.match(
-    /\b(free|guarantee|guaranteed|urgent|act now|winner|100%|buy now|click here|risk[- ]free)\b/gi
-  );
-  if (spamMatches && spamMatches.length > 0) {
-    score -= Math.min(20, spamMatches.length * 7);
-    reasons.push("Contains spam-trigger words");
-  }
-
-  // Excessive exclamation marks or ALL CAPS penalty
-  const exclamations = (combined.match(/!/g) || []).length;
-  if (exclamations > 2) {
-    score -= 8;
-    reasons.push("Too many exclamation marks");
-  }
-
-  const finalScore = Math.max(0, Math.min(100, Math.round(score)));
-  const label = finalScore >= 80 ? "Strong" : finalScore >= 60 ? "Good" : "Needs work";
-
-  return { score: finalScore, label, reasons };
-}
-
-export default function CampaignStudio({ onClose, onSaved, initialData = null }) {
+export default function CampaignStudio({
+  onClose,
+  onSaved,
+  initialData = null,
+  initialSelectedIds = null,
+}) {
   const initAud = useMemo(
-    () => parseAudience(initialData?.conditions?.audience || initialData?.audience),
-    [initialData]
+    () =>
+      parseAudience(initialData?.conditions?.audience || initialData?.audience),
+    [initialData],
   );
 
   const initSteps = useMemo(() => {
@@ -174,28 +127,41 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       .filter((s) => s?.subject || s?.body)
       .map((s, idx) => ({
         id: `cloned-${idx + 1}`,
-        subject: s.subject || "",
-        body: s.body || "",
+        subject: cleanMailText(s.subject),
+        body: cleanMailText(s.body),
       }));
   }, [initialData]);
 
   const [step, setStep] = useState(0);
   const [name, setName] = useState(() =>
-    initialData?.name ? `${initialData.name} (Copy)` : ""
+    initialData?.name ? `${initialData.name} (Copy)` : "",
   );
-  const [type, setType] = useState(() => initAud.type || "all");
+  const [type, setType] = useState(() =>
+    Array.isArray(initialSelectedIds) && initialSelectedIds.length > 0
+      ? "selected"
+      : initAud.type || "all"
+  );
+  const [allLeads, setAllLeads] = useState([]);
+  const [leadPickerQuery, setLeadPickerQuery] = useState("");
+  const [selectedLeadIds, setSelectedLeadIds] = useState(() =>
+    Array.isArray(initialSelectedIds) && initialSelectedIds.length > 0
+      ? initialSelectedIds.map(Number).filter(Boolean)
+      : Array.isArray(initAud.leadIds)
+      ? initAud.leadIds.map(Number).filter(Boolean)
+      : []
+  );
   const [status, setStatus] = useState(() => initAud.status || "new");
   const [min, setMin] = useState(() =>
-    initAud.min !== undefined ? Number(initAud.min) : 40
+    initAud.min !== undefined ? Number(initAud.min) : 40,
   );
   const [max, setMax] = useState(() =>
-    initAud.max !== undefined ? Number(initAud.max) : 100
+    initAud.max !== undefined ? Number(initAud.max) : 100,
   );
   const [tagId, setTagId] = useState(() =>
-    initAud.tagId ? String(initAud.tagId) : ""
+    initAud.tagId ? String(initAud.tagId) : "",
   );
   const [segmentId, setSegmentId] = useState(() =>
-    initAud.savedSearchId ? String(initAud.savedSearchId) : ""
+    initAud.savedSearchId ? String(initAud.savedSearchId) : "",
   );
   const [tags, setTags] = useState([]);
   const [tagsError, setTagsError] = useState("");
@@ -205,15 +171,20 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
   const [newTagName, setNewTagName] = useState("");
   const [creatingTag, setCreatingTag] = useState(false);
 
+  const [scheduleSlot, setScheduleSlot] = useState("morning");
+  const [scheduleDate, setScheduleDate] = useState(() => getDefaultSlotDate("morning"));
   const [schedule, setSchedule] = useState(() => getLocalOneMinuteAhead());
 
   const [tone, setTone] = useState("professional");
   const [goal, setGoal] = useState("replies");
   const [valueProp, setValueProp] = useState("");
   const [prompt, setPrompt] = useState("");
+  const [draftBrief, setDraftBrief] = useState("");
+  const [keywords, setKeywords] = useState("");
+  const [destinationUrl, setDestinationUrl] = useState("");
   const [variants, setVariants] = useState(() => initSteps);
-  const [selectedVariant, setSelectedVariant] = useState(() =>
-    initSteps[0]?.id ?? ""
+  const [selectedVariant, setSelectedVariant] = useState(
+    () => initSteps[0]?.id ?? "",
   );
   const [usedFallbackDrafts, setUsedFallbackDrafts] = useState(false);
   const [previewLiveValues, setPreviewLiveValues] = useState(true);
@@ -232,7 +203,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
 
     tagService
       .list()
-      .then((a) => {
+      .then(async (a) => {
         if (!active) return;
         const loadedTags = Array.isArray(a)
           ? a
@@ -241,6 +212,27 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
         setTagsError("");
         if (loadedTags.length > 0 && !tagId) {
           setTagId(String(loadedTags[0].id));
+        }
+        const selTag = loadedTags.find(
+          (t) =>
+            t.slug === "selected-leads" ||
+            String(t.name || "").toLowerCase() === "selected leads"
+        );
+        if (selTag) {
+          try {
+            const selRes = await leadService.list({
+              tagId: selTag.id,
+              page: 1,
+              limit: 100,
+            });
+            const selItems = selRes?.items || [];
+            if (!active || selItems.length === 0) return;
+            setAllLeads((prev) => {
+              const map = new Map(prev.map((l) => [l.id, l]));
+              selItems.forEach((l) => map.set(l.id, l));
+              return Array.from(map.values());
+            });
+          } catch (_) {}
         }
       })
       .catch((err) => {
@@ -255,8 +247,21 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       .then((b) => {
         if (!active) return;
         setSegments(
-          Array.isArray(b) ? b : b?.items || b?.savedSearches || b?.data || []
+          Array.isArray(b) ? b : b?.items || b?.savedSearches || b?.data || [],
         );
+      })
+      .catch(() => {});
+
+    leadService
+      .list({ page: 1, limit: 100 })
+      .then((res) => {
+        if (!active) return;
+        const fetched = res?.items || [];
+        setAllLeads((prev) => {
+          const map = new Map(prev.map((l) => [l.id, l]));
+          fetched.forEach((l) => map.set(l.id, l));
+          return Array.from(map.values());
+        });
       })
       .catch(() => {});
 
@@ -266,8 +271,26 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
   }, []);
 
   useEffect(() => {
-    if (step === 2 && (!schedule || new Date(schedule) <= new Date())) {
-      setSchedule(getLocalOneMinuteAhead());
+    if (step !== 2) return;
+    if (scheduleSlot === "custom") {
+      if (!schedule || new Date(schedule) <= new Date()) {
+        setSchedule(getLocalOneMinuteAhead());
+      }
+      return;
+    }
+    const resolved = computeScheduledDateTime({
+      scheduleSlot,
+      scheduleDate,
+      exactSchedule: schedule,
+    });
+    if (!resolved || resolved.getTime() <= Date.now()) {
+      const nextDate = getDefaultSlotDate(scheduleSlot);
+      setScheduleDate(nextDate);
+      const nextResolved = computeScheduledDateTime({
+        scheduleSlot,
+        scheduleDate: nextDate,
+      });
+      if (nextResolved) setSchedule(getLocalDateTimeString(nextResolved));
     }
   }, [step]);
 
@@ -279,7 +302,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     }
 
     const existing = tags.find(
-      (t) => t.name?.toLowerCase() === trimmed.toLowerCase()
+      (t) => t.name?.toLowerCase() === trimmed.toLowerCase(),
     );
     if (existing) {
       setTagId(String(existing.id));
@@ -311,9 +334,25 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     }
   };
 
+  const savedSelectedListIds = useMemo(
+    () =>
+      allLeads
+        .filter((l) =>
+          (l.tags || []).some(
+            (t) =>
+              t.tag?.slug === "selected-leads" ||
+              String(t.tag?.name || "").toLowerCase() === "selected leads"
+          )
+        )
+        .map((l) => l.id),
+    [allLeads]
+  );
+
   const audience = useMemo(
     () =>
-      type === "status"
+      type === "selected"
+        ? { type: "selected", leadIds: selectedLeadIds }
+        : type === "status"
         ? { type, status }
         : type === "score"
         ? { type, operator: "between", min: Number(min), max: Number(max) }
@@ -322,22 +361,25 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
         : type === "segment"
         ? { type, savedSearchId: Number(segmentId) }
         : { type: "all" },
-    [type, status, min, max, tagId, segmentId]
+    [type, status, min, max, tagId, segmentId, selectedLeadIds]
   );
 
   const audienceLabel =
-    type === "all"
+    type === "selected"
+      ? `Selected Leads (${selectedLeadIds.length} chosen)`
+      : type === "all"
       ? "All Leads"
       : type === "status"
-      ? "Status: " + status.replace("_", " ")
-      : type === "score"
-      ? "Lead score " + min + " – " + max
-      : type === "tag"
-      ? "Tag: " +
-        (tags.find((t) => String(t.id) === String(tagId))?.name || "none selected")
-      : "Saved segment: " +
-        (segments.find((s) => String(s.id) === String(segmentId))?.name ||
-          "none selected");
+        ? "Status: " + status.replace("_", " ")
+        : type === "score"
+          ? "Lead score " + min + " – " + max
+          : type === "tag"
+            ? "Tag: " +
+              (tags.find((t) => String(t.id) === String(tagId))?.name ||
+                "none selected")
+            : "Saved segment: " +
+              (segments.find((s) => String(s.id) === String(segmentId))?.name ||
+                "none selected");
 
   const previewLead = sample[0] || {
     name: "Alex Morgan",
@@ -345,24 +387,42 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     email: "alex@acmecorp.com",
   };
 
+  // What the scorer judges the drafts against: your value proposition, keywords and draft brief.
+  const scoreOptions = useMemo(
+    () => ({ valueProposition: valueProp, brief: draftBrief, keywords }),
+    [valueProp, draftBrief, keywords],
+  );
+  // Every draft scored (brutally). Equal scores are ordered by the finer tie-breaker.
+  // The draft being edited is scored with its live text, so "Best score" moves while you type.
+  const rankedDrafts = useMemo(() => {
+    const live = variants.map((v, i) =>
+      editingDraftId !== null && (v.id ?? i) === editingDraftId ? { ...v, subject: editSubject, body: editBody } : v,
+    );
+    return rankDrafts(live, scoreOptions);
+  }, [variants, scoreOptions, editingDraftId, editSubject, editBody]);
+  const bestDraftIndex = useMemo(() => rankedDrafts.findIndex((r) => r.isBest), [rankedDrafts]);
+
   const chosenVariant = useMemo(
     () => variants.find((v) => v.id === selectedVariant) || variants[0] || null,
-    [variants, selectedVariant]
+    [variants, selectedVariant],
   );
 
   const scan = async () => {
+    if (type === "selected" && selectedLeadIds.length === 0) {
+      return toast.error("Select at least one lead first.");
+    }
     if (type === "tag" && !tagId) {
       return toast.error(
         tags.length === 0
           ? "No tags exist yet. Create a tag below or choose All Leads."
-          : "Select a tag first"
+          : "Select a tag first",
       );
     }
     if (type === "segment" && !segmentId) {
       return toast.error(
         segments.length === 0
           ? "No saved segments found. Choose another audience filter."
-          : "Select a saved segment first"
+          : "Select a saved segment first",
       );
     }
     if (
@@ -392,7 +452,9 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       setCount(total);
       setSample(examples);
       if (total === 0) {
-        toast.warning("0 leads match this filter. Adjust your criteria or assign leads first.");
+        toast.warning(
+          "0 leads match this filter. Adjust your criteria or assign leads first.",
+        );
       } else {
         toast.success(`Audience preview updated: ${total} matching leads`);
       }
@@ -403,9 +465,25 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     }
   };
 
+  // Drafts are written only from what the owner typed: keywords and a prompt are both required.
+  const draftInputIssue = useMemo(() => {
+    if (keywords.trim().length < 3 && draftBrief.trim().length < 3)
+      return "Describe the kind of draft you need (or add keywords).";
+    if (prompt.trim().length < 3 && draftBrief.trim().length < 3)
+      return "Describe the kind of draft you need.";
+    const { url, error } = normalizeDestinationUrl(destinationUrl);
+    if (error) return error;
+    if (!url && promptNeedsLink(prompt, keywords, valueProp, draftBrief))
+      return "Your prompt asks for a link. Add the Destination URL, or remove the link request.";
+    return "";
+  }, [keywords, prompt, draftBrief, valueProp, destinationUrl]);
+
   const generateCopy = async () => {
+    if (draftInputIssue) return toast.error(draftInputIssue);
     if (count === null || count === 0)
-      return toast.error("Preview a non-empty audience before generating drafts.");
+      return toast.error(
+        "Preview a non-empty audience before generating drafts.",
+      );
     setCopyBusy(true);
     try {
       const result = await campaignService.previewCopy({
@@ -415,40 +493,56 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
         goal,
         valueProp: valueProp.trim(),
         prompt: prompt.trim(),
+        keywords: keywords.trim(),
+        draftBrief: draftBrief.trim(),
+        destinationUrl: normalizeDestinationUrl(destinationUrl).url,
       });
       const data = result?.data ?? result;
       if (!Array.isArray(data?.variants) || !data.variants.length) {
         throw new Error("The AI service returned no email drafts.");
       }
-      setVariants(data.variants);
-      setSelectedVariant(data.variants[0]?.id ?? "");
+      // AI text can contain <br> or <p> tags. Show and score plain text only.
+      const cleanVariants = data.variants.map((v) => ({
+        ...v,
+        subject: cleanMailText(v.subject),
+        body: cleanMailText(v.body),
+      }));
+      setVariants(cleanVariants);
+      setSelectedVariant(cleanVariants[0]?.id ?? "");
       setUsedFallbackDrafts(false);
       toast.success("AI drafts generated. Review them before scheduling.");
     } catch (e) {
       console.warn("AI generation delayed or timed out:", e);
+      const promoLink = normalizeDestinationUrl(destinationUrl).url;
       const fallbackDrafts = [
         {
           id: "draft-1",
-          subject: `${name.trim() || "Growth Partnership"} - Quick inquiry`,
-          body: `Hi {{first_name}},\n\nI was reviewing your company profile at {{company_name}} and wanted to connect.\n\n${
+          subject: `${name.trim() || "Outreach"}: an idea for {{company_name}}`,
+          body: `Hi {{first_name}},\n\nTeams like {{company_name}} lose hours every week to manual outreach.\n\n${
             valueProp.trim() ||
             "We provide high-impact automation tools to help teams scale outreach efficiently."
-          }\n\nWould you be open to a quick 10-minute introduction this week?\n\nBest regards,\nSalesForge Team`,
+          }${promoLink ? `\n\nMore details: ${promoLink}` : ""}\n\nWould you be open to a quick 10-minute introduction this week?\n\nBest regards,\nSalesForge Team`,
         },
         {
           id: "draft-2",
           subject: `Streamlining operations at {{company_name}}`,
-          body: `Hello {{first_name}},\n\nReaching out to see if you have explored ways to automate your outreach workflow.\n\n${
+          body: `Hello {{first_name}},\n\nMost outreach teams at companies like {{company_name}} spend their week on manual follow-ups.\n\n${
             prompt.trim() ||
             "Our platform helps accelerate growth with smart personalized tools."
-          }\n\nLet me know if you would be open to a brief conversation.\n\nThanks,\nSalesForge Team`,
+          }${promoLink ? `\n\nMore details: ${promoLink}` : ""}\n\nLet me know if you would be open to a brief conversation.\n\nThanks,\nSalesForge Team`,
         },
       ];
-      setVariants(fallbackDrafts);
+      setVariants(
+        fallbackDrafts.map((v) => ({
+          ...v,
+          subject: cleanMailText(v.subject),
+          body: cleanMailText(v.body),
+        })),
+      );
       setSelectedVariant(fallbackDrafts[0].id);
       setUsedFallbackDrafts(true);
       toast.warning(
-        "AI draft service is unavailable right now — loaded standard fallback templates instead. You can edit them below."
+        "AI draft service is unavailable right now — loaded standard fallback templates instead. You can edit them below.",
       );
     } finally {
       setCopyBusy(false);
@@ -469,10 +563,10 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
       prev.map((v, i) => {
         const currentId = v.id ?? i;
         if (currentId === targetId) {
-          return { ...v, subject: editSubject, body: editBody };
+          return { ...v, subject: cleanMailText(editSubject), body: cleanMailText(editBody) };
         }
         return v;
-      })
+      }),
     );
     setEditingDraftId(null);
     toast.success("Draft updated successfully");
@@ -487,6 +581,10 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     if (!name.trim()) {
       setStep(0);
       return toast.error("Enter a campaign name first");
+    }
+    if (type === "selected" && selectedLeadIds.length === 0) {
+      setStep(0);
+      return toast.error("Select at least one lead first");
     }
     if (type === "tag" && !tagId) {
       setStep(0);
@@ -513,23 +611,32 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
     if (count === null || count === 0) {
       setStep(0);
       return toast.error(
-        "Scan an audience with at least 1 matching lead before saving."
+        "Scan an audience with at least 1 matching lead before saving.",
       );
     }
 
     if (!variants || variants.length === 0) {
       setStep(1);
       return toast.error(
-        "Please generate email drafts in Step 2 before saving the campaign."
+        "Please generate email drafts in Step 2 before saving the campaign.",
       );
     }
 
-    if (!schedule) {
-      return toast.error("Choose a scheduled date & time");
-    }
-    if (new Date(schedule) <= new Date()) {
+    const resolvedWhen = computeScheduledDateTime({
+      scheduleSlot,
+      scheduleDate,
+      exactSchedule: schedule,
+    });
+    if (!resolvedWhen || Number.isNaN(resolvedWhen.getTime())) {
       return toast.error(
-        "Choose a future schedule date and time (at least 1 minute ahead)"
+        scheduleSlot === "custom"
+          ? "Choose a scheduled date & time"
+          : "Choose a send date for the selected time slot",
+      );
+    }
+    if (resolvedWhen.getTime() <= Date.now()) {
+      return toast.error(
+        "Choose a future schedule date and time (at least 1 minute ahead)",
       );
     }
 
@@ -540,8 +647,13 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
         description: [
           "Campaign goal: " + goal + ".",
           "Email tone: " + tone + ".",
-          valueProp.trim() ? "Value proposition: " + valueProp.trim() + "." : "",
-          prompt.trim() ? "Campaign owner direction: " + prompt.trim() + "." : "",
+          valueProp.trim()
+            ? "Value proposition: " + valueProp.trim() + "."
+            : "",
+          keywords.trim() ? "Campaign keywords: " + keywords.trim() + "." : "",
+          prompt.trim()
+            ? "Campaign owner direction: " + prompt.trim() + "."
+            : "",
           usedFallbackDrafts
             ? "Outreach campaign using fallback email templates."
             : "Automated outreach campaign via Gemini AI.",
@@ -549,22 +661,33 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
           .filter(Boolean)
           .join(" "),
         audience,
-        schedule: new Date(schedule).toISOString(),
+        schedule: resolvedWhen.toISOString(),
+        scheduleSlot,
+        scheduleDate: scheduleSlot === "custom" ? undefined : scheduleDate,
+        timezoneOffsetMinutes: resolvedWhen.getTimezoneOffset(),
         type: "email",
-        content: [{ type: "SEND_EMAIL" }],
+        // The approved draft is stored with the campaign so exactly this email (and its link) is sent.
+        content: [
+          {
+            type: "SEND_EMAIL",
+            subject: chosenVariant?.subject,
+            body: cleanMailText(chosenVariant?.body),
+          },
+        ],
         steps: [
           {
             day: 0,
-            time: new Date(schedule).toTimeString().slice(0, 5),
+            time: resolvedWhen.toTimeString().slice(0, 5),
+            scheduleSlot,
             subject: chosenVariant?.subject,
-            body: chosenVariant?.body,
+            body: cleanMailText(chosenVariant?.body),
           },
         ],
       });
       toast.success(
         usedFallbackDrafts
           ? `Campaign scheduled for ${count} matching leads using fallback template.`
-          : `Campaign scheduled for ${count} matching leads. Gemini will personalize each email at send time.`
+          : `Campaign scheduled for ${count} matching leads. the approved draft will be sent with each lead\u2019s name filled in.`,
       );
       onSaved?.();
       onClose?.();
@@ -603,7 +726,8 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
               </div>
               {initialData && (
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-teal-500/30 bg-teal-500/10 px-3 py-1 text-xs font-semibold text-teal-700 dark:text-teal-300">
-                  <Copy className="h-3.5 w-3.5" /> Cloned from "{initialData.name}"
+                  <Copy className="h-3.5 w-3.5" /> Cloned from "
+                  {initialData.name}"
                 </span>
               )}
             </div>
@@ -639,7 +763,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                         toast.error(
                           count === 0
                             ? "At least 1 matching lead is required before continuing."
-                            : "Preview the audience before continuing."
+                            : "Preview the audience before continuing.",
                         );
                         return;
                       }
@@ -654,7 +778,7 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                   >
                     {x}
                   </button>
-                )
+                ),
               )}
             </nav>
 
@@ -662,12 +786,14 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
             {step === 0 && (
               <section className="space-y-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <Users className="h-4 w-4 text-teal-600 dark:text-teal-400" /> Define target
-                  audience
+                  <Users className="h-4 w-4 text-teal-600 dark:text-teal-400" />{" "}
+                  Define target audience
                 </h3>
 
                 <div className="grid grid-cols-1 items-stretch gap-5 md:grid-cols-2">
-                  <div className={`${GLASS_CARD} p-5 flex flex-col justify-between`}>
+                  <div
+                    className={`${GLASS_CARD} p-5 flex flex-col justify-between`}
+                  >
                     <div className="space-y-3">
                       <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-800 dark:text-slate-100">
                         Audience criteria
@@ -678,12 +804,19 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                           className={`${inputClass} mt-1`}
                           value={type}
                           onChange={(e) => {
-                            setType(e.target.value);
+                            const nextType = e.target.value;
+                            setType(nextType);
+                            if (nextType === "selected" && selectedLeadIds.length === 0 && savedSelectedListIds.length > 0) {
+                              setSelectedLeadIds(savedSelectedListIds);
+                            }
                             setCount(null);
                             setSample([]);
                           }}
                         >
                           <option value="all">All Leads</option>
+                          <option value="selected">
+                            Selected Leads ({savedSelectedListIds.length} in Selected List)
+                          </option>
                           <option value="status">By Status</option>
                           <option value="tag">
                             By Tag ({tags.length} available)
@@ -694,6 +827,104 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                           <option value="score">By Lead Score</option>
                         </select>
                       </div>
+
+                      {type === "selected" && (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <label className={labelClass}>
+                              Pick leads ({selectedLeadIds.length} selected)
+                            </label>
+                            <div className="flex items-center gap-1.5 text-[11px]">
+                              {savedSelectedListIds.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedLeadIds(savedSelectedListIds);
+                                    setCount(null);
+                                    setSample([]);
+                                  }}
+                                  className="rounded-lg border border-teal-500/30 bg-teal-500/10 px-2 py-0.5 font-semibold text-teal-600 hover:bg-teal-500/20 dark:text-teal-300"
+                                >
+                                  Use Selected List ({savedSelectedListIds.length})
+                                </button>
+                              )}
+                              {selectedLeadIds.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedLeadIds([]);
+                                    setCount(null);
+                                    setSample([]);
+                                  }}
+                                  className="text-slate-500 hover:underline"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <input
+                            type="text"
+                            value={leadPickerQuery}
+                            onChange={(e) => setLeadPickerQuery(e.target.value)}
+                            placeholder="Filter leads by name, email, company..."
+                            className={`${inputClass} py-1.5 text-xs`}
+                          />
+                          <div className="max-h-40 space-y-1 overflow-y-auto rounded-xl border border-slate-200/70 bg-white/50 p-2 dark:border-white/10 dark:bg-white/[0.03]">
+                            {allLeads
+                              .filter((l) => {
+                                const q = leadPickerQuery.trim().toLowerCase();
+                                if (!q) return true;
+                                return [l.name, l.email, l.companyName].some((v) =>
+                                  String(v || "").toLowerCase().includes(q)
+                                );
+                              })
+                              .map((l) => {
+                                const checked = selectedLeadIds.includes(l.id);
+                                const inList = savedSelectedListIds.includes(l.id);
+                                return (
+                                  <label
+                                    key={l.id}
+                                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs hover:bg-white/70 dark:hover:bg-white/[0.06]"
+                                  >
+                                    <span className="flex min-w-0 items-center gap-2">
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={() => {
+                                          setSelectedLeadIds((prev) =>
+                                            prev.includes(l.id)
+                                              ? prev.filter((id) => id !== l.id)
+                                              : [...prev, l.id]
+                                          );
+                                          setCount(null);
+                                          setSample([]);
+                                        }}
+                                        className="h-3.5 w-3.5 rounded accent-teal-500"
+                                      />
+                                      <span className="truncate font-medium text-slate-800 dark:text-slate-100">
+                                        {l.name}
+                                      </span>
+                                      <span className="truncate text-[11px] text-slate-500">
+                                        {l.email}
+                                      </span>
+                                    </span>
+                                    {inList && (
+                                      <span className="shrink-0 rounded-full bg-teal-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-teal-600 dark:text-teal-300">
+                                        Selected List
+                                      </span>
+                                    )}
+                                  </label>
+                                );
+                              })}
+                            {allLeads.length === 0 && (
+                              <p className="py-2 text-center text-xs text-slate-500">
+                                No CRM leads available yet.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      )}
 
                       {type === "status" && (
                         <div>
@@ -750,7 +981,8 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                           {/* Inline Tag Creation */}
                           <div className="rounded-xl border border-white/60 bg-white/50 p-2.5 backdrop-blur-md dark:border-white/10 dark:bg-white/[0.04]">
                             <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
-                              <Tag className="h-3 w-3 text-teal-600 dark:text-teal-400" /> Quick-create tag
+                              <Tag className="h-3 w-3 text-teal-600 dark:text-teal-400" />{" "}
+                              Quick-create tag
                             </label>
                             <div className="mt-1.5 flex items-center gap-2">
                               <input
@@ -936,20 +1168,64 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
             {step === 1 && (
               <section className="space-y-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <Sparkles className="h-4 w-4 text-teal-600 dark:text-teal-400" /> AI copy studio
+                  <Sparkles className="h-4 w-4 text-teal-600 dark:text-teal-400" />{" "}
+                  AI copy studio
                 </h3>
                 <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                  Set the direction only. Gemini generates draft variants that you can preview with real lead values and customize.
+                  Set the direction only. Gemini generates draft variants that
+                  you can preview with real lead values and customize.
                 </p>
-                <div className="max-w-2xl">
-                  <label className={labelClass}>Prompt or keywords</label>
-                  <input
-                    className={`${inputClass} mt-1`}
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    maxLength={1000}
-                    placeholder="e.g. introduce our CRM, highlight time savings, ask for a short meeting"
-                  />
+                <div className="grid max-w-3xl gap-4">
+                  <div>
+                    <label className={labelClass}>What kind of draft do you need? *</label>
+                    <textarea
+                      className={`${inputClass} mt-1 min-h-[96px]`}
+                      value={draftBrief}
+                      onChange={(e) => setDraftBrief(e.target.value)}
+                      maxLength={600}
+                      placeholder="e.g. A friendly cold intro to HR heads at 50-200 person IT firms. Offer a 14-day resume-screening pilot and ask for a 15-minute call."
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      {draftBrief.length}/600 · Who it is for, the offer and the tone. The drafts are written to this
+                      brief and then scored against it.
+                    </p>
+                  </div>
+                  <div>
+                    <label className={labelClass}>Campaign keywords</label>
+                    <input
+                      className={`${inputClass} mt-1`}
+                      value={keywords}
+                      onChange={(e) => setKeywords(e.target.value)}
+                      maxLength={300}
+                      placeholder="e.g. CRM, lead management, 50% launch offer"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>Campaign prompt (extra direction)</label>
+                    <textarea
+                      className={`${inputClass} mt-1 min-h-[72px]`}
+                      value={prompt}
+                      onChange={(e) => setPrompt(e.target.value)}
+                      maxLength={1000}
+                      placeholder="e.g. introduce our CRM, highlight time savings, ask for a short meeting"
+                    />
+                  </div>
+                  <div>
+                    <label className={labelClass}>
+                      Destination URL / promotional link (optional)
+                    </label>
+                    <input
+                      className={`${inputClass} mt-1`}
+                      value={destinationUrl}
+                      onChange={(e) => setDestinationUrl(e.target.value)}
+                      maxLength={2000}
+                      inputMode="url"
+                      placeholder="https://example.com/launch"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                      Added to the email exactly as you type it. Needed when your prompt asks for a link, a registration page or a collaboration page.
+                    </p>
+                  </div>
                 </div>
                 <div className="grid gap-4 md:grid-cols-3">
                   <div>
@@ -1021,15 +1297,26 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                           )}
                         </button>
                       )}
-                      <UptoButton onClick={generateCopy} disabled={copyBusy}>
+                      <UptoButton
+                        onClick={generateCopy}
+                        disabled={copyBusy || Boolean(draftInputIssue)}
+                        title={draftInputIssue || undefined}
+                      >
                         {copyBusy ? "Generating…" : "Generate drafts"}
                       </UptoButton>
                     </div>
                   </div>
+                  {draftInputIssue && (
+                    <p className="text-xs font-medium text-amber-700 dark:text-amber-300">
+                      {draftInputIssue}
+                    </p>
+                  )}
 
                   {usedFallbackDrafts && variants.length > 0 && (
                     <div className="rounded-xl border border-amber-300/80 bg-amber-50/80 px-3 py-2 text-xs text-amber-800 backdrop-blur-md dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300">
-                      AI generation is currently unavailable, so standard fallback templates were loaded. Review and customize them before scheduling.
+                      AI generation is currently unavailable, so standard
+                      fallback templates were loaded. Review and customize them
+                      before scheduling.
                     </div>
                   )}
 
@@ -1046,17 +1333,18 @@ export default function CampaignStudio({ onClose, onSaved, initialData = null })
                         const renderedBody = previewLiveValues
                           ? renderTemplateWithLead(v.body, previewLead)
                           : v.body;
+                        const rankedInfo = rankedDrafts[index];
                         const draftScore = isEditing
-  ? scoreDraftMail(editSubject, editBody)
-  : scoreDraftMail(v.subject, v.body);
+                          ? scoreDraftMail(editSubject, editBody, scoreOptions)
+                          : rankedInfo || scoreDraftMail(v.subject, v.body, scoreOptions);
+                        const scoreTied = !isEditing && Boolean(rankedInfo?.tied);
 
-const scoreBadgeClass =
-  draftScore.score >= 80
-    ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
-    : draftScore.score >= 60
-    ? "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300"
-    : "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300";
-
+                        const scoreBadgeClass =
+                          draftScore.score >= 85
+                            ? "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            : draftScore.score >= 70
+                              ? "border-amber-500/30 bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                              : "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300";
 
                         return (
                           <div
@@ -1076,21 +1364,25 @@ const scoreBadgeClass =
                                 Draft {index + 1}
                                 {usedFallbackDrafts ? " (Fallback)" : ""}
                                 {isSelected ? " · Selected" : ""}
+                                {index === bestDraftIndex ? " · Best score" : ""}
                               </span>
 
                               <div className="flex items-center gap-1.5">
                                 <span
-  title={`${draftScore.label}: ${draftScore.reasons.join(" • ")}`}
-  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${scoreBadgeClass}`}
->
-  Score: {draftScore.score}/100
-</span>
+                                  title={`${draftScore.label}: ${draftScore.reasons.join(" • ")}`}
+                                  className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${scoreBadgeClass}`}
+                                >
+                                  Score: {displayScore(draftScore, scoreTied)}/100 ·{" "}
+                                  {draftScore.mainReason}
+                                </span>
 
                                 {isEditing ? (
                                   <>
                                     <button
                                       type="button"
-                                      onClick={(e) => saveEditedDraft(e, draftId)}
+                                      onClick={(e) =>
+                                        saveEditedDraft(e, draftId)
+                                      }
                                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-teal-600 text-white hover:bg-teal-700"
                                     >
                                       <Check className="h-3 w-3" /> Save
@@ -1125,7 +1417,9 @@ const scoreBadgeClass =
                                   <input
                                     className={inputClass}
                                     value={editSubject}
-                                    onChange={(e) => setEditSubject(e.target.value)}
+                                    onChange={(e) =>
+                                      setEditSubject(e.target.value)
+                                    }
                                   />
                                 </div>
                                 <div>
@@ -1136,7 +1430,9 @@ const scoreBadgeClass =
                                     rows={8}
                                     className={`${inputClass} resize-y text-xs font-normal leading-relaxed`}
                                     value={editBody}
-                                    onChange={(e) => setEditBody(e.target.value)}
+                                    onChange={(e) =>
+                                      setEditBody(e.target.value)
+                                    }
                                   />
                                 </div>
                               </div>
@@ -1146,8 +1442,9 @@ const scoreBadgeClass =
                                   {renderedSubject}
                                 </p>
                                 <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                                  {renderedBody}
+                                  <LinkedText text={renderedBody} />
                                 </p>
+                                <DraftScoreBreakdown result={draftScore} />
                               </div>
                             )}
                           </div>
@@ -1163,8 +1460,8 @@ const scoreBadgeClass =
             {step === 2 && (
               <section className="space-y-4">
                 <h3 className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                  <BarChart3 className="h-4 w-4 text-teal-600 dark:text-teal-400" /> Review &
-                  schedule
+                  <BarChart3 className="h-4 w-4 text-teal-600 dark:text-teal-400" />{" "}
+                  Review & schedule
                 </h3>
                 <div className="grid gap-3 md:grid-cols-3">
                   <div className={`${GLASS_CARD} p-4`}>
@@ -1173,7 +1470,7 @@ const scoreBadgeClass =
                       {count === null ? "Not scanned" : count}
                     </p>
                     <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      Expected leads from preview.
+                      Eligible leads (suppressed/DNC excluded).
                     </p>
                   </div>
                   <div className={`${GLASS_CARD} p-4`}>
@@ -1191,22 +1488,30 @@ const scoreBadgeClass =
                       Email Dispatch
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {usedFallbackDrafts ? "Fallback Template" : "Automated AI Delivery"}
+                      {usedFallbackDrafts
+                        ? "Fallback Template"
+                        : "Automated AI Delivery"}
                     </p>
                   </div>
                 </div>
 
-                <div className="max-w-xs">
-                  <label className={labelClass}>Scheduled date & time</label>
-                  <input
-                    className={`${inputClass} mt-1`}
-                    type="datetime-local"
-                    value={schedule}
-                    onChange={(e) => setSchedule(e.target.value)}
+                <div className="max-w-2xl">
+                  <CampaignSchedulePicker
+                    label="Schedule send window"
+                    scheduleSlot={scheduleSlot}
+                    scheduleDate={scheduleDate}
+                    exactSchedule={schedule}
+                    onChange={({ scheduleSlot: nextSlot, scheduleDate: nextDate, exactSchedule: nextExact }) => {
+                      setScheduleSlot(nextSlot);
+                      setScheduleDate(nextDate);
+                      setSchedule(nextExact);
+                    }}
                   />
                 </div>
 
-                <div className={`${GLASS_CARD} p-4 text-xs space-y-1.5 text-slate-700 dark:text-slate-200`}>
+                <div
+                  className={`${GLASS_CARD} p-4 text-xs space-y-1.5 text-slate-700 dark:text-slate-200`}
+                >
                   <p>
                     <b>Audience:</b> {audienceLabel}
                   </p>
@@ -1224,7 +1529,9 @@ const scoreBadgeClass =
                         }`}
                       >
                         {variants.length}{" "}
-                        {usedFallbackDrafts ? "fallback template(s)" : "AI draft(s)"}{" "}
+                        {usedFallbackDrafts
+                          ? "fallback template(s)"
+                          : "AI draft(s)"}{" "}
                         available
                         {selectedVariant ? " (1 selected)" : ""}
                       </span>
@@ -1235,7 +1542,24 @@ const scoreBadgeClass =
                     )}
                   </p>
                   <p>
-                    <b>Schedule:</b> {schedule || "Not set"}
+                    <b>Schedule:</b>{" "}
+                    {(() => {
+                      const resolved = computeScheduledDateTime({
+                        scheduleSlot,
+                        scheduleDate,
+                        exactSchedule: schedule,
+                      });
+                      const badge = formatSlotBadge(scheduleSlot);
+                      if (!resolved || Number.isNaN(resolved.getTime())) return "Not set";
+                      const formatted = resolved.toLocaleString(undefined, {
+                        weekday: "short",
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      });
+                      return badge ? `${badge} · ${formatted}` : formatted;
+                    })()}
                   </p>
                 </div>
 
@@ -1244,17 +1568,23 @@ const scoreBadgeClass =
                   <div className={`${GLASS_CARD} p-4 space-y-2`}>
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/60 pb-2 dark:border-white/10">
                       <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-600 dark:text-teal-400">
-                        <Eye className="h-3.5 w-3.5" /> Live sample email preview
+                        <Eye className="h-3.5 w-3.5" /> Live sample email
+                        preview
                       </span>
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        To: {previewLead.name || "Sample Lead"} ({previewLead.email || "alex@acmecorp.com"})
+                        To: {previewLead.name || "Sample Lead"} (
+                        {previewLead.email || "alex@acmecorp.com"})
                       </span>
                     </div>
                     <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                      Subject: {renderTemplateWithLead(chosenVariant.subject, previewLead)}
+                      Subject:{" "}
+                      {renderTemplateWithLead(
+                        chosenVariant.subject,
+                        previewLead,
+                      )}
                     </p>
                     <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                      {renderTemplateWithLead(chosenVariant.body, previewLead)}
+                      <LinkedText text={renderTemplateWithLead(chosenVariant.body, previewLead)} />
                     </p>
                   </div>
                 )}
@@ -1287,7 +1617,7 @@ const scoreBadgeClass =
                       toast.error(
                         count === 0
                           ? "At least 1 matching lead is required before continuing."
-                          : "Preview the audience before continuing."
+                          : "Preview the audience before continuing.",
                       );
                       return;
                     }

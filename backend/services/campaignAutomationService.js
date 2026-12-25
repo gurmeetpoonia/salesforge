@@ -1,4 +1,5 @@
 const { prisma } = require("../config/postgres");
+const { checkCampaignSendEligibility } = require("./suppressionService");
 const DEFAULT_CAMPAIGN_NAME = "Auto Welcome Campaign";
 
 const DEFAULT_SUBJECT = "Welcome, {{first_name}}!";
@@ -167,6 +168,15 @@ const buildAudienceLeadWhere = async (audience, orgId) => {
     return null;
   }
 
+  if (normalizedAudience.type === "selected") {
+    const leadIds = Array.isArray(normalizedAudience.leadIds)
+      ? normalizedAudience.leadIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+      : [];
+    if (leadIds.length === 0) return null;
+    leadWhere.id = { in: leadIds };
+    return leadWhere;
+  }
+
   if (normalizedAudience.type !== "all") return null;
   return leadWhere;
 };
@@ -260,6 +270,31 @@ const reconcileLeadWithActiveCampaigns = async (leadId, orgId, userId) => {
 
   if (!lead || !lead.email) {
     return { enrolled: 0, paused: 0, campaignsChecked: 0 };
+  }
+
+  const eligibility = await checkCampaignSendEligibility({
+    orgId,
+    email: lead.email,
+    leadId: lead.id,
+    lead,
+    freshLeadCheck: false,
+  });
+
+  if (!eligibility.eligible) {
+    if (prisma.sequenceEnrollment?.updateMany) {
+      await prisma.sequenceEnrollment.updateMany({
+        where: {
+          leadId: lead.id,
+          status: { in: ["ACTIVE", "PAUSED"] },
+          sequence: { orgId: Number(orgId) },
+        },
+        data: {
+          status: eligibility.enrollmentStatus || "STOPPED",
+          nextRunAt: null,
+        },
+      });
+    }
+    return { enrolled: 0, paused: 0, campaignsChecked: 0, skipped: true, reason: eligibility.reason };
   }
 
   const campaigns = await prisma.workflow.findMany({
@@ -370,6 +405,24 @@ const reconcileCampaignAudience = async (campaignId, orgId, userId) => {
     const existing = await prisma.sequenceEnrollment.findUnique({
       where: { sequenceId_leadId: { sequenceId: sequence.id, leadId: lead.id } },
     });
+
+    const eligibility = await checkCampaignSendEligibility({
+      orgId,
+      email: lead.email,
+      leadId: lead.id,
+      lead,
+      freshLeadCheck: true,
+    });
+
+    if (!eligibility.eligible) {
+      if (existing && ["ACTIVE", "PAUSED"].includes(existing.status)) {
+        await prisma.sequenceEnrollment.update({
+          where: { id: existing.id },
+          data: { status: eligibility.enrollmentStatus || "STOPPED", nextRunAt: null },
+        });
+      }
+      continue;
+    }
 
     if (!existing) {
       await prisma.sequenceEnrollment.create({
@@ -645,6 +698,13 @@ const leadMatchesAudience = async (lead, audience, orgId) => {
       });
       if (!savedSearch) return false;
       primaryMatches = matchesSavedSearchFilters(lead, savedSearch.filters);
+      break;
+    }
+    case "selected": {
+      const leadIds = Array.isArray(normalizedAudience.leadIds)
+        ? normalizedAudience.leadIds.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+        : [];
+      primaryMatches = leadIds.length > 0 && leadIds.includes(Number(lead.id));
       break;
     }
     default:

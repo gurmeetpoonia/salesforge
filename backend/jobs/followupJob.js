@@ -1,6 +1,7 @@
 // Background jobs. All time-based work runs in a single scheduler with safety guards
 // so a slow iteration never overlaps the next one.
-const { getSuppression } = require("../services/suppressionService");
+const { checkCampaignSendEligibility } = require("../services/suppressionService");
+const { computeNextStepRunAt } = require("../utils/campaignSchedule");
 const cron = require("node-cron");
 const { prisma } = require("../config/postgres");
 const { AppError } = require("../middleware/errorHandler");
@@ -38,7 +39,7 @@ const tasks = {
           type: "LEAD_FOLLOWUP",
           category: "lead",
           message: `Don't forget to follow up with ${lead.name}.`,
-          link: `/app/leads/${lead.id}`,
+          link: `/leads/${lead.id}`,
           metadata: { leadId: lead.id },
         });
         await prisma.lead.update({ where: { id: lead.id }, data: { followupSent: true } });
@@ -162,59 +163,21 @@ const tasks = {
             continue;
           }
 
-          // Check suppression list before every send (including queue retries)
-          const suppression = await getSuppression(enrollment.sequence.orgId, enrollment.email);
-          if (suppression) {
-            await prisma.sequenceEnrollment.update({
-              where: { id: enrollment.id },
-              data: {
-                status: suppression.reason === "BOUNCED" ? "BOUNCED" : "STOPPED",
-                nextRunAt: null,
-              },
-            });
-
-            logger.info("job.sequence.suppressed_skip", {
-              enrollmentId: enrollment.id,
-              orgId: enrollment.sequence.orgId,
-              email: enrollment.email,
-              reason: suppression.reason,
-            });
-
-            continue;
-          }
-
-          if (enrollment.lead?.doNotContact) {
-            await prisma.sequenceEnrollment.update({
-              where: { id: enrollment.id },
-              data: { status: "STOPPED", nextRunAt: null },
-            });
-
-            logger.info("job.sequence.suppressed_skip", {
-              enrollmentId: enrollment.id,
-              orgId: enrollment.sequence.orgId,
-              email: enrollment.email,
-              reason: "MANUAL_DNC",
-            });
-
-            continue;
-          }
-
-          const stopEvent = await prisma.emailEvent.findFirst({
-            where: {
-              orgId: enrollment.sequence.orgId,
-              recipient: enrollment.email,
-              type: { in: ["BOUNCED", "REPLIED"] },
-            },
-            orderBy: { createdAt: "desc" },
+          // Re-check eligibility at the exact moment of sending (suppression list, DNC,
+          // unsubscribes, complaints, replies, and hard bounces occurring after scheduling).
+          // TODO(perf): This runs 3-4 per-enrollment queries inside the send loop so mid-batch
+          // changes are caught immediately. Acceptable at current scale; for larger batches,
+          // pre-batch with filterEligibleCampaignLeads before the loop.
+          const eligibility = await checkCampaignSendEligibility({
+            orgId: enrollment.sequence.orgId,
+            email: enrollment.email,
+            leadId: enrollment.leadId,
+            lead: enrollment.lead,
+            freshLeadCheck: true,
           });
 
-          const isSoftBounce =
-            stopEvent?.type === "BOUNCED" &&
-            ["soft", "transient"].includes(String(stopEvent.metadata?.bounceType || "").toLowerCase());
-
-          if (stopEvent && !isSoftBounce) {
-            const stopStatus = stopEvent.type === "BOUNCED" ? "BOUNCED" : "REPLIED";
-
+          if (!eligibility.eligible) {
+            const stopStatus = eligibility.enrollmentStatus || "STOPPED";
             await prisma.sequenceEnrollment.update({
               where: { id: enrollment.id },
               data: {
@@ -223,10 +186,12 @@ const tasks = {
               },
             });
 
-            logger.info("job.sequence.stopped", {
+            logger.info("job.sequence.eligibility_skip", {
               enrollmentId: enrollment.id,
+              orgId: enrollment.sequence.orgId,
               email: enrollment.email,
-              reason: stopEvent.type,
+              reason: eligibility.reason,
+              status: stopStatus,
             });
 
             continue;
@@ -258,6 +223,7 @@ const tasks = {
 
           // Call the Gemini-powered sender
           let sendErrorReason = null;
+          let sentContent = null;
           // Same id is used for the tracking pixel/links and the SENT event, so opens/clicks match.
           const trackingMessageId = `${Date.now()}-${enrollment.id}`;
           const sent = await sendCampaignEmail({
@@ -267,6 +233,9 @@ const tasks = {
             messageId: trackingMessageId,
             onError: (msg) => {
               sendErrorReason = msg;
+            },
+            onSent: (content) => {
+              sentContent = content;
             },
           });
 
@@ -317,13 +286,14 @@ const tasks = {
             continue;
           }
 
-          // Record sent event
+          // Record sent event (keeps trackingMessageId for opens/clicks + smtpMessageId for reply matching)
+          const smtpMessageId = sent && typeof sent === "object" && sent.messageId ? sent.messageId : null;
           await prisma.emailEvent.create({
             data: {
               orgId: enrollment.sequence.orgId,
               type: "SENT",
               recipient: enrollment.email,
-              subject: campaign.name || "Campaign Email",
+              subject: (sent && typeof sent === "object" && sent.subject) || campaign.name || "Campaign Email",
               messageId: trackingMessageId,
               metadata: {
                 sequenceId: enrollment.sequenceId,
@@ -331,6 +301,11 @@ const tasks = {
                 enrollmentId: enrollment.id,
                 leadId: enrollment.leadId || null,
                 step: enrollment.currentStep,
+                ...(smtpMessageId ? { smtpMessageId } : {}),
+                // The real subject and text, shown in the Inbox page.
+                emailSubject: sentContent && sentContent.subject ? String(sentContent.subject).slice(0, 300) : null,
+                emailBody: sentContent && sentContent.body ? String(sentContent.body).slice(0, 8000) : null,
+                smtpMessageId: sentContent && sentContent.smtpMessageId ? String(sentContent.smtpMessageId).slice(0, 300) : null,
               },
             },
           });
@@ -351,27 +326,12 @@ const tasks = {
               },
             });
           } else {
-            const nextRunAt = new Date(
-              enrollment.startedAt.getTime() +
-                nextStep.day * 24 * 60 * 60 * 1000
-            );
-
-            if (nextStep.time) {
-              const [hours, minutes] = String(nextStep.time)
-                .split(":")
-                .map(Number);
-
-              if (
-                Number.isInteger(hours) &&
-                Number.isInteger(minutes) &&
-                hours >= 0 &&
-                hours <= 23 &&
-                minutes >= 0 &&
-                minutes <= 59
-              ) {
-                nextRunAt.setHours(hours, minutes, 0, 0);
-              }
-            }
+            const nextRunAt = computeNextStepRunAt({
+              startedAt: enrollment.startedAt,
+              step: nextStep,
+              fallbackSlot: campaign.conditions?.scheduleSlot,
+              timezoneOffsetMinutes: campaign.conditions?.timezoneOffsetMinutes,
+            });
 
             await prisma.sequenceEnrollment.update({
               where: { id: enrollment.id },
@@ -597,6 +557,11 @@ const reconcileCompletedCampaigns = async () => {
       data: { status: "ARCHIVED" },
     });
 
+    await require("../services/activityNotifications").activity("CAMPAIGN_COMPLETED", {
+      orgId: campaign.orgId, userId: campaign.userId, campaignId: campaign.id,
+      name: campaign.name, key: campaign.id,
+    }, prisma);
+
     logger.info("job.campaign.completed", {
       campaignId: campaign.id,
       campaignName: campaign.name,
@@ -644,4 +609,4 @@ const start = () => {
   });
 };
 
-module.exports = { start, tasks };
+module.exports = { start, tasks, activateDueCampaigns, reconcileCompletedCampaigns };

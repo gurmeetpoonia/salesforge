@@ -55,7 +55,20 @@ const worker = new Worker(
   { connection: bullmqConnection }
 );
 
+const { activity } = require("../services/activityNotifications");
+worker.on("completed", (job, result) => {
+  void activity("SCRAPER_COMPLETED", {
+    userId: job.data.userId, orgId: job.data.orgId, key: job.data.fastapiJobId,
+    count: result.count, saved: result.saved,
+  });
+});
+
 worker.on("failed", (job, err) => {
+  if (job && job.attemptsMade >= (job.opts.attempts || 1)) {
+    void activity("SCRAPER_FAILED", {
+      userId: job.data.userId, orgId: job.data.orgId, key: job.data.fastapiJobId,
+    });
+  }
   console.error(`FindLeads Job ${job?.id} failed with error:`, err);
   // A search that failed must not consume the user's slot.
   if (job?.data?.slotKey && redisClient && redisClient.isOpen !== false) {
