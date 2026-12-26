@@ -5,6 +5,7 @@ import { openEventStream } from "@/lib/api";
 import { Bell, BellRing, Trash2 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
+import { resolveNotificationPath } from "@/utils/notificationLinks";
 
 const NotificationBell = () => {
   const { user, organization } = useAuth();
@@ -112,12 +113,10 @@ const NotificationBell = () => {
 
   const openItem = (item, follow = true) => perform(item.id, async () => {
     if (!item.is_read) await notificationService.markRead(item.id);
-    if (follow && /^\/(?![\/\\])/.test(item.link || "")) {
-      const target = new URL(item.link, window.location.origin);
-      if (target.origin === window.location.origin) {
-        setOpen(false);
-        navigate(target.pathname + target.search + target.hash);
-      }
+    const target = follow ? resolveNotificationPath(item.link, window.location.origin) : null;
+    if (target) {
+      setOpen(false);
+      navigate(target);
     }
   });
 

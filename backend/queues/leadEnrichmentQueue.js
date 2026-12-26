@@ -2,6 +2,7 @@ const { Queue, Worker } = require("bullmq");
 const { bullmqConnection } = require("../config/redis");
 const { prisma } = require("../config/postgres");
 const { processLeadEnrichmentJob } = require("../services/leadEnrichmentJobProcessor");
+const { activity } = require("../services/activityNotifications");
 
 const QUEUE_NAME = "lead-enrichment-queue";
 
@@ -49,16 +50,28 @@ worker.on("failed", async (job, error) => {
   if (!enrichmentJobId) return;
 
   try {
-    await prisma.leadEnrichmentJob.updateMany({
+    const updated = await prisma.leadEnrichmentJob.updateMany({
       where: {
         id: enrichmentJobId,
-        status: { not: "COMPLETED" },
+        status: { in: ["QUEUED", "PROCESSING"] },
       },
       data: {
         status: "FAILED",
         error: error.message,
       },
     });
+    if (!updated.count) return;
+
+    const failed = await prisma.leadEnrichmentJob.findFirst({
+      where: { id: enrichmentJobId, status: "FAILED" },
+      select: { id: true, orgId: true, userId: true, leadId: true },
+    });
+    if (!failed) return;
+    // Resolve scope from the persisted job. Never expose raw provider errors in the bell.
+    await activity("LEAD_ENRICHMENT_FAILED", {
+      orgId: failed.orgId, userId: failed.userId, leadId: failed.leadId,
+      jobId: failed.id, key: failed.id,
+    }, prisma);
   } catch (dbError) {
     console.error("Could not update failed enrichment job:", dbError);
   }

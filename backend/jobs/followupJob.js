@@ -10,6 +10,7 @@ const { createInAppNotification } = require("../services/notificationService");
 const { recordAudit } = require("../services/auditService");
 const logger = require("../utils/logger");
 const { activateCampaign } = require("../controllers/campaignController");
+const { activity } = require("../services/activityNotifications");
 const { leadMatchesAudience } = require("../services/campaignAutomationService");
 
 const isPermanentCampaignConfigurationError = (error) =>
@@ -459,6 +460,14 @@ const activateDueCampaigns = async () => {
         allowPastSchedule: true,
       });
 
+      if (!result.alreadyRunning) {
+        await activity("CAMPAIGN_ACTIVATED", {
+          orgId: campaign.orgId, userId: campaign.userId, campaignId: campaign.id,
+          name: campaign.name, key: [campaign.id, result.scheduledAt],
+          scheduledAt: result.scheduledAt, enrolled: result.enrolled, skipped: result.skipped,
+        }, prisma);
+      }
+
       logger.info("job.campaign.auto_activated", {
         campaignId: campaign.id,
         campaignName: campaign.name,
@@ -489,6 +498,13 @@ const activateDueCampaigns = async () => {
               },
             },
           });
+
+          if (permanent) {
+            await activity("CAMPAIGN_ACTIVATION_FAILED", {
+              orgId: current.orgId, userId: current.userId, campaignId: current.id,
+              name: current.name, key: [current.id, current.conditions?.schedule ?? null],
+            }, prisma);
+          }
 
           logger[permanent ? "warn" : "error"](
             permanent
@@ -557,9 +573,14 @@ const reconcileCompletedCampaigns = async () => {
       data: { status: "ARCHIVED" },
     });
 
-    await require("../services/activityNotifications").activity("CAMPAIGN_COMPLETED", {
+    const counts = { failed: 0, bounced: 0, stopped: 0 };
+    for (const { status } of enrollments) {
+      const key = status.toLowerCase();
+      if (Object.hasOwn(counts, key)) counts[key] += 1;
+    }
+    await activity("CAMPAIGN_COMPLETED", {
       orgId: campaign.orgId, userId: campaign.userId, campaignId: campaign.id,
-      name: campaign.name, key: campaign.id,
+      name: campaign.name, key: campaign.id, ...counts,
     }, prisma);
 
     logger.info("job.campaign.completed", {

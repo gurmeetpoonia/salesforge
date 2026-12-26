@@ -61,7 +61,7 @@ const toggle = asyncHandler(async (req, res) => {
 
 const executeActions = async (actions, context) => {
   const log = [];
-  for (const action of actions) {
+  for (const [index, action] of actions.entries()) {
     try {
       if (action.type === "CREATE_TASK" && context.leadId) {
         await prisma.activity.create({
@@ -95,16 +95,19 @@ const executeActions = async (actions, context) => {
           log.push({ action: action.type, status: "ok" });
         }
       } else if (action.type === "NOTIFY_USER" && action.userId) {
-        await prisma.notification.create({
-          data: {
-            userId: action.userId,
-            type: "WORKFLOW",
-            message: action.message || "Workflow notification",
-            link: context.leadId ? `/app/leads/${context.leadId}` : null,
-            metadata: { workflow: context.workflowName },
-          },
-        });
-        log.push({ action: action.type, status: "ok" });
+        const recipient = Number(action.userId);
+        const notified = Number.isSafeInteger(recipient) && recipient > 0 &&
+          await require("../services/activityNotifications").activity("WORKFLOW", {
+            orgId: context.orgId,
+            userId: recipient,
+            key: context.runId == null ? null : [context.runId, index],
+            workflowId: context.workflowId,
+            workflow: context.workflowName,
+            leadId: context.leadId,
+            message: typeof action.message === "string" && action.message.trim()
+              ? action.message.trim() : "Workflow notification",
+          }, prisma);
+        log.push({ action: action.type, status: notified ? "ok" : "skipped" });
       } else if (action.type === "SEND_EMAIL" && action.to) {
         const { getSuppression, appendUnsubscribeFooter } = require("../services/suppressionService");
         const logger = require("../utils/logger");
@@ -141,10 +144,13 @@ const trigger = async ({ orgId, userId, trigger, entityType, entityId, payload =
   const workflows = await prisma.workflow.findMany({ where: { orgId, trigger, active: true } });
   for (const wf of workflows) {
     const run = await prisma.workflowRun.create({
-      data: { workflowId: wf.id, trigger, entityType, entityId, status: "running" },
+      data: { workflowId: wf.id, trigger, entityType, entityId, status: "running", log: [] },
     });
     try {
-      const log = await executeActions(wf.actions, { orgId, userId, leadId: entityType === "LEAD" ? entityId : null, workflowName: wf.name });
+      const log = await executeActions(wf.actions, {
+        orgId, userId, leadId: entityType === "LEAD" ? entityId : null,
+        workflowName: wf.name, workflowId: wf.id, runId: run.id,
+      });
       await prisma.workflowRun.update({
         where: { id: run.id },
         data: { status: "completed", log, completedAt: new Date() },
@@ -160,7 +166,7 @@ const test = asyncHandler(async (req, res) => {
   const wf = await prisma.workflow.findFirst({ where: { id: Number(req.params.id), orgId: req.orgId } });
   if (!wf) throw new AppError("Workflow not found.", 404);
   const log = await executeActions(wf.actions, {
-    orgId: req.orgId, userId: req.user.id, leadId: null, workflowName: wf.name,
+    orgId: req.orgId, userId: req.user.id, leadId: null, workflowName: wf.name, workflowId: wf.id,
   });
   return response.success(res, { executed: log.length, log });
 });
