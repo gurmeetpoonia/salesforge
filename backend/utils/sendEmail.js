@@ -219,7 +219,23 @@ const sendInviteEmail = ({ to, inviterName, orgName, role, inviteUrl }) => {
   });
 };
 
+// Dedicated short-lived connection. No message or recipient is created.
+async function verifyEmail() {
+  const { host, port, secure, user, pass } = getSmtpConfig();
+  if (!user || !pass) return null;
+  const probe = nodemailer.createTransport({
+    host, port, secure, auth: { user, pass }, requireTLS: !secure,
+    connectionTimeout: 3500, greetingTimeout: 3500, socketTimeout: 5000, dnsTimeout: 3500,
+  });
+  try {
+    return await probe.verify();
+  } finally {
+    probe.close();
+  }
+}
+
 module.exports = {
+  verifyEmail,
   sendEmail,
   sendResetEmail,
   sendVerificationEmail,

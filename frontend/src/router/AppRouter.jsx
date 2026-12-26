@@ -1,6 +1,6 @@
 import React, { useLayoutEffect } from "react";
 import {
-  BrowserRouter, Routes, Route, Navigate, useLocation,
+  BrowserRouter, Routes, Route, Navigate, useLocation, Link,
 } from "react-router-dom";
 import Unsubscribe from "../pages/Auth/Unsubscribe";
 import ReportSpam from "../pages/Auth/ReportSpam";
@@ -43,6 +43,7 @@ import Quotes from "../pages/Dashboard/Quotes";
 import QuoteDetail from "../pages/Dashboard/QuoteDetail";
 import Products from "../pages/Dashboard/Products";
 import Playbooks from "../pages/Dashboard/Playbooks";
+import Monitoring from "../pages/Dashboard/Monitoring";
 import Analytics from "../pages/Dashboard/Analytics";
 import Contacts from "../pages/Dashboard/Contacts";
 import Quotas from "../pages/Dashboard/Quotas";
@@ -116,6 +117,7 @@ const App = () => (
           <Route path="/quotes/:id" element={<QuoteDetail />} />
           <Route path="/products" element={<Products />} />
           <Route path="/playbooks" element={<Playbooks />} />
+          <Route path="/monitoring" element={<CrmMonitoring />} />
           <Route path="/analytics" element={<Analytics />} />
           <Route path="/activities" element={<Activities />} />
           <Route path="/calendar" element={<Calendar />} />
@@ -195,6 +197,7 @@ const App = () => (
           <Route index element={<Navigate to="/admin/dashboard" replace />} />
           <Route path="dashboard" element={<AdminMainLayout />} />
           <Route path="users" element={<AdminUsers />} />
+          <Route path="monitoring" element={<Monitoring />} />
           <Route path="server-health" element={<AdminServerHealth />} />
           <Route path="audit-logs" element={<AdminAuditLogs />} />
           <Route path="settings" element={<AdminSettings />} />
@@ -220,9 +223,34 @@ const RequireAuth = ({ children }) => {
   return children;
 };
 
-const RequireAdmin = ({ children }) => {
+const CrmMonitoring = () => {
   const { user, loading } = useAuth();
   if (loading) return null;
+  if (user?.role === "OWNER") {
+    return <Monitoring key={JSON.stringify([user.id, user.organizationId, user.orgId])} organizationOnly />;
+  }
+  return <RequireAdmin><Monitoring /></RequireAdmin>;
+};
+
+const RequireAdmin = ({ children }) => {
+  const { pathname } = useLocation();
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  const monitoring = /^\/(admin\/)?monitoring\/?$/i.test(pathname);
+  if (monitoring && user?.role !== "ADMIN") {
+    return (
+      <section role="alert" className="mx-auto my-10 max-w-lg rounded-xl bg-slate-900 p-6 text-white">
+        <h1 className="text-xl font-semibold">Monitoring requires an admin account</h1>
+        <p className="my-4 text-slate-200">
+          Current role — {user?.role || "Unavailable"}. Sign in with a SalesForge ADMIN account to view platform logs.
+        </p>
+        <div className="flex flex-wrap gap-4">
+          <Link className="rounded-lg bg-teal-700 px-4 py-2" to="/admin-login">Admin sign-in</Link>
+          <Link className="px-4 py-2 underline" to="/dashboard">Back to dashboard</Link>
+        </div>
+      </section>
+    );
+  }
   if (user?.role !== "ADMIN") return <Navigate to="/" replace />;
   return children;
 };
