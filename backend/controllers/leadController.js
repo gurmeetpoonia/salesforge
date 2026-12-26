@@ -12,6 +12,7 @@ const { AppError } = require("../middleware/errorHandler");
 const { recordAudit } = require("../services/auditService");
 const { incrementUsage, enforcePlanLimit } = require("../services/usageService");
 const { publish } = require("../services/webhookService");
+const { notifyNewLeadWorkflows } = require("../services/leadCreatedWorkflows");
 const { enqueueLeadEnrichmentJob } = require("../queues/leadEnrichmentQueue");
 const {
   enrollLeadInActiveCampaigns,
@@ -198,6 +199,9 @@ const createLead = asyncHandler(async (req, res) => {
     where: { id: lead.id },
     include: LEAD_INCLUDE,
   });
+
+  // This is the committed create branch, not the early return for an existing lead.
+  await notifyNewLeadWorkflows({ leadId: lead.id, orgId: req.orgId, actorId: req.user.id });
 
   await safeEnrollLead(updated, req.orgId, req.user.id);
 
@@ -477,8 +481,8 @@ const enrichLead = asyncHandler(async (req, res) => {
       await tx.$queryRaw`
         SELECT pg_advisory_xact_lock(
           hashtext('lead_enrichment_daily_limit'),
-          ${orgId}
-        )
+          CAST(${orgId} AS integer)
+        )::text
       `;
 
       if (dailyLimit > 0) {

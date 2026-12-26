@@ -132,6 +132,7 @@ const Workflows = () => {
         <section>
           <UptoCard>
             <h3 className={`text-base font-semibold mb-4 ${s.heading}`}>New Workflow</h3>
+            <p className={`mb-3 text-xs ${s.muted}`}>Automatic in-app notifications currently run for Lead created with Notify user actions only. Set userId to the intended user in your workspace.</p>
             <form onSubmit={create} className="space-y-3">
               <UptoInput label="Name" value={draft.name} onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))} required />
               <UptoInput label="Description" value={draft.description} onChange={(e) => setDraft((p) => ({ ...p, description: e.target.value }))} />
