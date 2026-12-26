@@ -36,15 +36,37 @@ const events = {
   SUPPRESSION_REMOVED: ["system", d => [d.leadId ? `Contact restriction removed for lead #${d.leadId}.` : `Suppression #${d.id} removed.`, "/settings/suppressions"]],
 };
 
+// Publish only after the caller has committed the notification row.
+function publishInApp({ id, userId, orgId, type, message }, category) {
+  bus.publish(`user:${userId}`, {
+    event: "notification.new", payload: { id, category, type, orgId, message },
+    at: new Date().toISOString(),
+  });
+}
+
 // Shared write path for both the existing dispatcher and the new module events.
 async function storeInApp(prisma, data, category) {
   const row = await prisma.notification.create({ data });
-  const { userId, orgId, type, message } = data;
-  bus.publish(`user:${userId}`, {
-    event: "notification.new", payload: { id: row.id, category, type, orgId, message },
-    at: new Date().toISOString(),
-  });
+  publishInApp({ id: row.id, ...data }, category);
   return row;
+}
+
+// Prepare a scoped notification using the same preferences and event identity
+// for single writes and callers that need to commit several records together.
+async function prepareInApp(type, { orgId, userId, key, ...details }, prisma) {
+  if (!orgId || !events[type] || !userId || !await prisma.user.findFirst({
+    where: { id: userId, organizationId: orgId }, select: { id: true },
+  })) return null;
+  const [category, format] = events[type];
+  const pref = await prisma.notificationPreference.findFirst({
+    where: { userId, category, channel: "in_app", OR: [{ orgId }, { orgId: null }] },
+    orderBy: { orgId: { sort: "desc", nulls: "last" } },
+  });
+  if (pref?.enabled === false) return null;
+  const [message, link] = format(details);
+  const eventKey = key == null ? null : createHash("sha256")
+    .update(JSON.stringify([orgId, userId, type, key])).digest("hex");
+  return { category, data: { orgId, userId, type, eventKey, message, link, metadata: { ...details, category } } };
 }
 
 // Scope both background jobs and web actions to a verified recipient.
@@ -72,25 +94,12 @@ async function activity(type, { orgId, userId, key, ...details }, db) {
       userId = campaign.userId;
       details.name = campaign.name;
     }
-    if (!userId || !await prisma.user.findFirst({
-      where: { id: userId, organizationId: orgId }, select: { id: true },
-    })) return null;
-    const [category, format] = events[type];
-    const pref = await prisma.notificationPreference.findFirst({
-      where: { userId, category, channel: "in_app", OR: [{ orgId }, { orgId: null }] },
-      orderBy: { orgId: { sort: "desc", nulls: "last" } },
-    });
-    if (pref?.enabled === false) return null;
-    const [message, link] = format(details);
-    const eventKey = key == null ? null : createHash("sha256")
-      .update(JSON.stringify([orgId, userId, type, key])).digest("hex");
-    return await storeInApp(prisma, {
-      orgId, userId, type, eventKey, message, link, metadata: { ...details, category },
-    }, category);
+    const prepared = await prepareInApp(type, { orgId, userId, key, ...details }, prisma);
+    return prepared ? await storeInApp(prisma, prepared.data, prepared.category) : null;
   } catch (err) {
     if (err.code !== "P2002") console.warn("activity notification failed", type, err.code || err.name);
     return null;
   }
 }
 
-module.exports = { activity, storeInApp };
+module.exports = { activity, storeInApp, prepareInApp, publishInApp };
