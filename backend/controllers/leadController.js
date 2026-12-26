@@ -477,8 +477,8 @@ const enrichLead = asyncHandler(async (req, res) => {
       await tx.$queryRaw`
         SELECT pg_advisory_xact_lock(
           hashtext('lead_enrichment_daily_limit'),
-          ${orgId}
-        )
+          CAST(${orgId} AS integer)
+        )::text
       `;
 
       if (dailyLimit > 0) {

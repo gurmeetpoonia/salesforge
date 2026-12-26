@@ -5,6 +5,20 @@ const { recordActivity } = require("./leadActivityService");
 const { incrementUsage } = require("./usageService");
 const { recordAudit } = require("./auditService");
 const { publish } = require("./webhookService");
+const { activity } = require("./activityNotifications");
+
+const notifyCompletion = (job, result) => activity("LEAD_ENRICHED", {
+  orgId: job.orgId,
+  userId: job.userId,
+  leadId: job.leadId,
+  jobId: job.id,
+  key: job.id,
+  count: result?.appliedFields?.length ?? 0,
+  // Not configured or not found differs from a configured source failing.
+  partial: Object.values(result?.enrichment?.sources || {}).some(
+    (source) => source?.configured && ["error", "empty_response"].includes(source.status)
+  ),
+}, prisma);
 
 const processLeadEnrichmentJob = async (queueJob) => {
   const { enrichmentJobId } = queueJob.data;
@@ -21,6 +35,8 @@ const processLeadEnrichmentJob = async (queueJob) => {
 
   // Do not repeat an already completed job.
   if (enrichmentJob.status === "COMPLETED") {
+    // Recover an alert if the worker stopped between saving the result and notifying.
+    await notifyCompletion(enrichmentJob, enrichmentJob.result);
     return enrichmentJob.result;
   }
 
@@ -173,6 +189,8 @@ const processLeadEnrichmentJob = async (queueJob) => {
       completedAt: new Date(),
     },
   });
+
+  await notifyCompletion(enrichmentJob, result);
 
   // Publish the lead update event.
   publish({

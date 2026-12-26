@@ -27,7 +27,7 @@ test("integration QA", { skip: !enabled && "set RUN_INTEGRATION=1 and a *_test d
     const r = await fetch(base + url, { method, headers: { authorization: `Bearer ${who.token}`, "content-type": "application/json" }, body: body && JSON.stringify(body) });
     return { status: r.status, body: await r.json().catch(() => ({})) };
   };
-  const lead = (n) => prisma.lead.create({ data: { name: n, email: `${n}-${stamp}@corp.test`, orgId: a.org.id, status: "contacted" } });
+  const lead = (n, org = a.org) => prisma.lead.create({ data: { name: n, email: `${n}-${stamp}@corp.test`, orgId: org.id, status: "contacted" } });
   const campaign = (name, conditions) => prisma.workflow.create({ data: { name, orgId: a.org.id, userId: a.user.id, trigger: "SCHEDULED_TIME", active: false, actions: [], conditions } });
   const get = (id) => prisma.workflow.findUnique({ where: { id } });
   const l1 = await lead("l1"), l2 = await lead("l2");
@@ -83,16 +83,40 @@ test("integration QA", { skip: !enabled && "set RUN_INTEGRATION=1 and a *_test d
     assert.ok((await call(a, "PATCH", "/notifications/abc/read")).status < 500);
   });
 
-  await t.test("enrich: other org gets 404, daily limit holds", async () => {
+  const waitForEnrichmentAlert = async (who, jobId, leadId) => {
+    const due = Date.now() + 10000;
+    while (Date.now() < due) {
+      const job = await prisma.leadEnrichmentJob.findUnique({ where: { id: jobId } });
+      assert.notEqual(job?.status, "FAILED");
+      const notes = await prisma.notification.findMany({
+        where: { orgId: who.org.id, userId: who.user.id, type: "LEAD_ENRICHED", link: `/leads/${leadId}` },
+      });
+      if (job?.status === "COMPLETED" && notes.length) {
+        assert.equal(notes.length, 1);
+        assert.equal(notes[0].metadata.jobId, jobId);
+        assert.equal(notes[0].is_read, false);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    assert.fail("Background enrichment and its notification did not complete");
+  };
+
+  await t.test("enrich: other org gets 404, worker notifies, daily limit holds", async () => {
     assert.equal((await call(b, "POST", `/leads/${l1.id}/enrich`)).status, 404);
-    assert.equal((await call(a, "POST", `/leads/${l1.id}/enrich`)).status, 200);
-    await new Promise((r) => setTimeout(r, 500));
+    const started = await call(a, "POST", `/leads/${l1.id}/enrich`);
+    assert.equal(started.status, 202);
+    const jobId = started.body.data.jobId;
+    await waitForEnrichmentAlert(a, jobId, l1.id);
     assert.equal((await call(a, "POST", `/leads/${l2.id}/enrich`)).status, 429);
   });
-  await t.test("enrich: parallel requests respect daily limit", async () => {
-    await prisma.auditLog.deleteMany({ where: { orgId: a.org.id, action: "lead.enrich" } });
-    const res = await Promise.all([l1, l2].map((l) => call(a, "POST", `/leads/${l.id}/enrich`)));
-    assert.equal(res.filter((r) => r.status === 200).length, 1);
+  await t.test("enrich: parallel requests in a fresh organization respect daily limit", async () => {
+    const c = await mk("qa-c");
+    const leads = await Promise.all([lead("c1", c.org), lead("c2", c.org)]);
+    const res = await Promise.all(leads.map((l) => call(c, "POST", `/leads/${l.id}/enrich`)));
+    assert.deepEqual(res.map((r) => r.status).sort(), [202, 429]);
+    const accepted = res.find((r) => r.status === 202).body.data;
+    await waitForEnrichmentAlert(c, accepted.jobId, accepted.leadId);
   });
 
   server.close();

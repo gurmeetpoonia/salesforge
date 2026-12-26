@@ -3,7 +3,19 @@ const { createHash } = require("node:crypto");
 const bus = require("./eventBus");
 
 const events = {
-  CAMPAIGN_COMPLETED: ["system", d => [`Campaign “${d.name}” completed.`, `/campaigns?campaignId=${d.campaignId}`]],
+  CAMPAIGN_COMPLETED: ["system", d => {
+    const counts = [["failed", d.failed], ["bounced", d.bounced], ["stopped", d.stopped]]
+      .filter(([, count]) => count > 0).map(([status, count]) => `${count} ${status}`);
+    return [`Campaign "${d.name}" completed.${counts.length ? ` Recipient outcomes: ${counts.join(", ")}.` : ""}`, `/campaigns?campaignId=${d.campaignId}`];
+  }],
+  CAMPAIGN_ACTIVATED: ["system", d => [
+    `Scheduled campaign "${d.name}" started. Enrolled ${d.enrolled}; skipped ${d.skipped} ineligible recipient(s).`,
+    `/campaigns?campaignId=${d.campaignId}`,
+  ]],
+  CAMPAIGN_ACTIVATION_FAILED: ["system", d => [
+    `Campaign "${d.name}" could not start. Review its settings before rescheduling.`,
+    `/campaigns?campaignId=${d.campaignId}`,
+  ]],
   CAMPAIGN_CANCELLED: ["system", d => [`Campaign “${d.name}” was cancelled.`, `/campaigns?campaignId=${d.campaignId}`]],
   CAMPAIGN_REPLY: ["system", d => [`New reply to “${d.name}”.`, `/inbox?conversation=${d.conversationId}`]],
   INBOX_REPLY_SENT: ["system", d => [`Reply sent in conversation #${d.conversationId}.`, `/inbox?conversation=${d.conversationId}`]],
@@ -12,7 +24,14 @@ const events = {
   LEADS_IMPORTED: ["lead", d => [`Added ${d.count} lead(s) to the CRM.`, "/leads"]],
   LEADS_UPDATED: ["lead", d => [`Updated ${d.count} lead(s).`, "/leads"]],
   LEADS_DELETED: ["lead", d => [`Deleted ${d.count} lead(s).`, "/leads"]],
-  LEAD_ENRICHED: ["lead", d => [`Enriched ${d.name}. Fields updated: ${d.count}.`, `/leads/${d.leadId}`]],
+  LEAD_ENRICHED: ["lead", d => [
+    `Lead #${d.leadId} enrichment ${d.partial ? "finished with incomplete source checks" : "completed"}. Fields updated: ${d.count}.`,
+    `/leads/${d.leadId}`,
+  ]],
+  LEAD_ENRICHMENT_FAILED: ["lead", d => [
+    `Enrichment for lead #${d.leadId} failed. Open the lead to review the job.`, `/leads/${d.leadId}`,
+  ]],
+  WORKFLOW: ["system", d => [d.message, d.leadId ? `/leads/${d.leadId}` : "/workflows"]],
   SUPPRESSION_SAVED: ["system", d => [`Suppression #${d.id} saved (${d.reason}).`, "/settings/suppressions"]],
   SUPPRESSION_REMOVED: ["system", d => [d.leadId ? `Contact restriction removed for lead #${d.leadId}.` : `Suppression #${d.id} removed.`, "/settings/suppressions"]],
 };
