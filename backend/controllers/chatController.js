@@ -1,12 +1,13 @@
 const asyncHandler = require("../utils/asyncHandler");
 const { AppError } = require("../middleware/errorHandler");
 const { GoogleGenAI } = require('@google/genai');
+const { buildChatKnowledgeContext } = require("../services/chatKnowledgeService");
 
 const MAX_MESSAGE_CHARS = 2000;
 const MAX_HISTORY_ITEMS = 20;
 
 const handleChat = asyncHandler(async (req, res) => {
-  const { message, history, context } = req.body;
+  const { message, history, context, pathname } = req.body;
 
   if (!message || typeof message !== "string") {
     throw new AppError("Message is required.", 400);
@@ -24,14 +25,15 @@ const handleChat = asyncHandler(async (req, res) => {
   try {
     const ai = new GoogleGenAI({ apiKey });
 
-    let systemPrompt = "You are a helpful AI assistant for SalesForge, a fintech application. Keep your answers short, concise, and easy-to-understand. Do not write long paragraphs.";
+    let systemPrompt = "You are a helpful AI assistant for SalesForge CRM. Keep answers concise and easy to understand. When users ask how to solve a problem, give clear numbered steps. The chat widget displays plain text: do not use Markdown formatting such as **bold**, headings, tables, or code fences. Use simple text and numbered steps.";
     if (context === "landing") {
       systemPrompt += " The user is on the landing page. Guide them on finding new leads or managing existing ones.";
     } else if (context === "user") {
       systemPrompt += " The user is on their dashboard. Help them with personal logins, activities, and managing their sales pipeline.";
     } else if (context === "global") {
-      systemPrompt += " The user is navigating the global system. Provide insights on system stats and general fintech features.";
+      systemPrompt += " The user is navigating the SalesForge CRM.";
     }
+    systemPrompt += `\n\n${buildChatKnowledgeContext({ message, history, pathname })}`;
 
     const contents = [];
     if (Array.isArray(history)) {
@@ -46,7 +48,7 @@ const handleChat = asyncHandler(async (req, res) => {
     }
     contents.push({ role: "user", parts: [{ text: message }] });
 
-    const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+    const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
     const aiResponse = await ai.models.generateContent({
         model,
         contents,
