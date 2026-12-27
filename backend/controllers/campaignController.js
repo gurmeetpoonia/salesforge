@@ -302,6 +302,10 @@ const create = asyncHandler(async (req, res) => {
     scheduleDate,
     timezoneOffsetMinutes,
   });
+  // Guard: Prevent creating a campaign with a schedule timestamp in the past
+  if (resolvedSchedule.scheduledAt && resolvedSchedule.scheduledAt.getTime() < Date.now() - 60000) {
+    throw new AppError("Campaign schedule must be in the future.", 400);
+  }
   const normalizedSteps =
     Array.isArray(steps) && steps.length > 0
       ? steps.map(({ subject: _subject, body: _body, ...step }, idx) =>

@@ -16,6 +16,7 @@ router.post("/public/complaint", ctrl.confirmComplaint);
 router.get("/stats", protect, tenantScope, ctrl.stats);
 router.get("/", protect, tenantScope, ctrl.list);
 router.post("/", protect, tenantScope, ctrl.addManual);
+router.post("/bulk", protect, tenantScope, ctrl.addBulk);
 router.delete("/:id", protect, tenantScope, permit("ADMIN"), ctrl.remove);
 router.patch("/lead/:leadId/dnc", protect, tenantScope, ctrl.toggleLeadDnc);
 
