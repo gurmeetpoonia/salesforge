@@ -268,6 +268,64 @@ const toggleLeadDnc = asyncHandler(async (req, res) => {
   return response.success(res, updated);
 });
 
+// AUTH + ORG: POST /api/suppressions/bulk
+const addBulk = asyncHandler(async (req, res) => {
+  const { emails, reason = "MANUAL_DNC" } = req.body || {};
+
+  let rawList = [];
+  if (Array.isArray(emails)) {
+    rawList = emails;
+  } else if (typeof emails === "string") {
+    rawList = emails.split(/[\s,;]+/);
+  } else {
+    throw new AppError("Provide an array or comma/newline-separated list of emails.", 400);
+  }
+
+  const validReason = ["UNSUBSCRIBED", "BOUNCED", "MANUAL_DNC", "COMPLAINT"].includes(reason)
+    ? reason
+    : "MANUAL_DNC";
+
+  const uniqueEmails = Array.from(
+    new Set(
+      rawList
+        .map((e) => normalizeEmail(e))
+        .filter((e) => e && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
+    )
+  );
+
+  if (uniqueEmails.length === 0) {
+    throw new AppError("No valid email addresses provided.", 400);
+  }
+  if (uniqueEmails.length > 500) {
+    throw new AppError("Maximum 500 emails can be suppressed in a single bulk request.", 400);
+  }
+
+  const added = [];
+  for (const email of uniqueEmails) {
+    const record = await addSuppression({
+      orgId: req.orgId,
+      email,
+      reason: validReason,
+      createdBy: req.user.id,
+    });
+    added.push(record);
+  }
+
+  await recordAudit({
+    userId: req.user.id,
+    orgId: req.orgId,
+    action: "suppression.bulk_add",
+    entityType: "Suppression",
+    metadata: { count: added.length, reason: validReason },
+  });
+
+  return response.created(res, {
+    count: added.length,
+    reason: validReason,
+    items: added,
+  });
+});
+
 module.exports = {
   validateUnsubscribe,
   confirmUnsubscribe,
@@ -276,6 +334,7 @@ module.exports = {
   stats,
   list,
   addManual,
+  addBulk,
   remove,
   toggleLeadDnc,
 };
