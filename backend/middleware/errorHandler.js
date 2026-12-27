@@ -43,6 +43,7 @@ const errorHandler = (err, req, res, next) => {
     console.error("[api:error]", err);
   }
 
+  res.locals.errorMessage = err.message;
   res.status(statusCode).json({
     success: false,
     // Hide raw server errors from clients while still surfacing intentional AppError messages for 4xx cases.

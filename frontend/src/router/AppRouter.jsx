@@ -43,6 +43,7 @@ import Quotes from "../pages/Dashboard/Quotes";
 import QuoteDetail from "../pages/Dashboard/QuoteDetail";
 import Products from "../pages/Dashboard/Products";
 import Playbooks from "../pages/Dashboard/Playbooks";
+import Monitoring from "../pages/Dashboard/Monitoring";
 import Analytics from "../pages/Dashboard/Analytics";
 import Contacts from "../pages/Dashboard/Contacts";
 import Quotas from "../pages/Dashboard/Quotas";
@@ -117,6 +118,7 @@ const App = () => (
           <Route path="/products" element={<Products />} />
           <Route path="/playbooks" element={<Playbooks />} />
           <Route path="/analytics" element={<Analytics />} />
+          <Route path="/monitoring/:view?" element={<Monitoring />} />
           <Route path="/activities" element={<Activities />} />
           <Route path="/calendar" element={<Calendar />} />
 
