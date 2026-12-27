@@ -1,14 +1,17 @@
 const Joi = require("joi");
 
 const passwordSchema = Joi.string().min(8).max(128).required();
-const emailSchema = Joi.string().trim().email({ tlds: { allow: false } }).required();
-
+const emailSchema = Joi.string()
+  .trim()
+  .email({ tlds: { allow: false } })
+  .required();
 const registerSchema = Joi.object({
   name: Joi.string().trim().min(2).max(120).required(),
   email: emailSchema,
   password: passwordSchema,
   role: Joi.string().valid("ADMIN", "STARTUP", "INVESTOR").optional(),
-  mobile: Joi.string().trim().max(20).allow("", null),
+ mobile: Joi.string().trim().min(7).max(20).required(),
+  inviteToken: Joi.string().trim().min(1).optional(),
 });
 
 const loginSchema = Joi.object({

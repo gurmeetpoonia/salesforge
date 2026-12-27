@@ -11,7 +11,8 @@ const createSession = async ({ userId, ipAddress = null, userAgent = null }) => 
   const raw = crypto.randomBytes(40).toString("hex");
   const token = `sess_${raw}`;
   const expiresAt = new Date(Date.now() + SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
-  await prisma.session.create({
+
+  const session = await prisma.session.create({
     data: {
       userId,
       tokenHash: hashToken(token),
@@ -20,7 +21,12 @@ const createSession = async ({ userId, ipAddress = null, userAgent = null }) => 
       expiresAt,
     },
   });
-  return { token, expiresAt };
+
+  return {
+    id: session.id,
+    token,
+    expiresAt,
+  };
 };
 
 const revokeSession = async (userId, sessionId) => {
@@ -44,6 +50,28 @@ const touchSession = async (token) => {
     data: { lastActiveAt: new Date() },
   });
 };
+const touchSessionById = async (sessionId) => {
+  if (!sessionId) return;
+
+  await prisma.session.updateMany({
+    where: { id: Number(sessionId) },
+    data: { lastActiveAt: new Date() },
+  });
+};
+const validateSession = async (sessionId, userId) => {
+  if (!sessionId || !userId) return false;
+
+  const session = await prisma.session.findFirst({
+    where: {
+      id: Number(sessionId),
+      userId: Number(userId),
+      expiresAt: { gt: new Date() },
+    },
+    select: { id: true },
+  });
+
+  return !!session;
+};
 
 const SESSIONS_KEY = "user.sessions";
 
@@ -58,6 +86,8 @@ module.exports = {
   revokeSession,
   listSessions,
   touchSession,
+  validateSession,
+  touchSessionById,
   publishSessionChange,
   AppError,
 };

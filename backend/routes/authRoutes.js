@@ -10,10 +10,11 @@ const {
   me,
   changePassword,
   deleteAccount,
+  getInviteInfo,
   sendOtp,
   verifyOtp,
 } = require("../controllers/authController");
-const { protect } = require("../middleware/authMiddleware");
+const { protect, optionalAuth } = require("../middleware/authMiddleware");
 const validate = require("../middleware/validate");
 const { createRateLimiter } = require("../middleware/rateLimit");
 const {
@@ -35,10 +36,11 @@ const otpLimiter = createRateLimiter({ windowMs: minutes(15), max: 10, message: 
 
 router.post("/register", registerLimiter, validate(registerSchema), register);
 router.post("/login", loginLimiter, validate(loginSchema), login);
+router.get("/invite/:token", getInviteInfo);
 router.post("/google", loginLimiter, googleLogin);
 // Logout must remain callable when the cookie is missing or expired so the
 // browser can always clear stale authentication state.
-router.post("/logout", logout);
+router.post("/logout", optionalAuth, logout);
 router.post("/forgot-password", recoveryLimiter, validate(forgotPasswordSchema), forgotPassword);
 router.post("/reset-password", recoveryLimiter, validate(resetPasswordSchema), resetPassword);
 router.post("/change-password", protect, validate(changePasswordSchema), changePassword);

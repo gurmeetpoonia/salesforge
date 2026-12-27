@@ -2,15 +2,25 @@ const bcrypt = require("bcryptjs");
 const crypto = require("crypto");
 const { OAuth2Client } = require("google-auth-library");
 
+
 const { prisma } = require("../config/postgres");
 const { dispatchNotification } = require("../services/notificationService");
-const generateToken = require("../utils/generateToken");
-const { sendResetEmail, sendVerificationEmail, sendEmail } = require("../utils/sendEmail");
+const generateToken = require("../utils/generateToken.js");
+const {
+  sendResetEmail,
+  sendVerificationEmail,
+  sendEmail,
+} = require("../utils/sendEmail");
 const asyncHandler = require("../utils/asyncHandler");
+const { clearAuthCookie } = require("../utils/authCookie");
 const response = require("../utils/response");
 const { AppError } = require("../middleware/errorHandler");
 const sessionService = require("../services/sessionService");
-const { checkLock, recordFailedLogin, resetFailedLogins } = require("../middleware/security");
+const {
+  checkLock,
+  recordFailedLogin,
+  resetFailedLogins,
+} = require("../middleware/security");
 const { recordAudit } = require("../services/auditService");
 const { incrementUsage } = require("../services/usageService");
 const slugify = require("../utils/slugify");
@@ -19,8 +29,17 @@ const inviteService = require("../services/inviteService");
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
 
 const SAFE_USER_KEYS = [
-  "id", "name", "email", "role", "mobile", "isVerified", "isMobileVerified",
-  "createdAt", "organizationId", "twoFactorEnabled", "provider",
+  "id",
+  "name",
+  "email",
+  "role",
+  "mobile",
+  "isVerified",
+  "isMobileVerified",
+  "createdAt",
+  "organizationId",
+  "twoFactorEnabled",
+  "provider",
 ];
 
 const getSafeUser = (user) => {
@@ -32,41 +51,27 @@ const getSafeUser = (user) => {
 };
 
 const buildResetUrl = (token) => {
-  const origin = (process.env.FRONTEND_URL || "http://localhost:5173").replace(/\/$/, "");
+  const origin = (process.env.FRONTEND_URL || "http://localhost:5173").replace(
+    /\/$/,
+    "",
+  );
   return `${origin}/reset-password?token=${token}`;
 };
 
-const buildOrgContext = (userId, orgId, role) => ({ userId, orgId, role, at: new Date().toISOString() });
+const buildOrgContext = (userId, orgId, role) => ({
+  userId,
+  orgId,
+  role,
+  at: new Date().toISOString(),
+});
 
 const publishAuthEvent = (user, event) => {
   if (!user?.organizationId) return;
-  eventBus.publish(`org:${user.organizationId}`, { event, payload: { userId: user.id }, at: new Date().toISOString() });
-};
-
-const acceptPendingInviteForUser = async (userId, email) => {
-  const invites = await prisma.teamInvite.findMany({
-    where: { email: email.toLowerCase(), acceptedAt: null, expiresAt: { gt: new Date() } },
+  eventBus.publish(`org:${user.organizationId}`, {
+    event,
+    payload: { userId: user.id },
+    at: new Date().toISOString(),
   });
-  for (const inv of invites) {
-    try {
-      await prisma.$transaction([
-        prisma.user.update({ where: { id: userId }, data: { organizationId: inv.orgId, role: inv.role } }),
-        prisma.orgMembership.upsert({
-          where: { userId_orgId: { userId, orgId: inv.orgId } },
-          create: { userId, orgId: inv.orgId, role: inv.role },
-          update: { role: inv.role },
-        }),
-        prisma.teamInvite.update({ where: { id: inv.id }, data: { acceptedAt: new Date() } }),
-      ]);
-      eventBus.publish(`org:${inv.orgId}`, {
-        event: "USER_JOINED",
-        payload: { userId, email },
-        at: new Date().toISOString(),
-      });
-    } catch (e) {
-      // Continue - one bad invite shouldn't block auth.
-    }
-  }
 };
 
 // ---------------------------------------------------------------------------
@@ -100,57 +105,56 @@ const register = asyncHandler(async (req, res) => {
   }
 
   // Determine org placement: prefer explicit invite token, else create personal workspace.
-  let orgId = null;
-  let role = "OWNER";
+  // Determine organization placement.
+  let invite = null;
+
   if (req.body.inviteToken) {
-    const invite = await inviteService.getInvite(req.body.inviteToken);
+    invite = await inviteService.getInvite(req.body.inviteToken);
+
     if (invite.email.toLowerCase() !== email) {
-      throw new AppError("This invite was sent to a different email address.", 403);
+      throw new AppError(
+        "This invite was sent to a different email address.",
+        403,
+      );
     }
-    orgId = invite.orgId;
-    role = invite.role;
   }
 
+  // Keep the global User.role separate from the organization membership role.
   const user = existing
     ? await prisma.user.update({
-      where: { id: existing.id },
-      data: {
-        name: req.body.name.trim(),
-        email,
-        password,
-        role,
-        organizationId: orgId ?? existing.organizationId,
-        mobile: req.body.mobile || null,
-        isVerified: true,
-        emailVerificationToken: null,
-        emailVerificationExpires: null,
-      },
-    })
+        where: { id: existing.id },
+        data: {
+          name: req.body.name.trim(),
+          email,
+          password,
+          mobile: req.body.mobile || null,
+          isVerified: true,
+          emailVerificationToken: null,
+          emailVerificationExpires: null,
+        },
+      })
     : await prisma.user.create({
-      data: {
-        name: req.body.name.trim(),
-        email,
-        password,
-        role,
-        organizationId: orgId,
-        mobile: req.body.mobile || null,
-        isVerified: true,
-      },
-    });
+        data: {
+          name: req.body.name.trim(),
+          email,
+          password,
+          role: invite ? "MEMBER" : "OWNER",
+          organizationId: null,
+          mobile: req.body.mobile || null,
+          isVerified: true,
+        },
+      });
 
-  if (orgId) {
-    await prisma.orgMembership.upsert({
-      where: { userId_orgId: { userId: user.id, orgId } },
-      create: { userId: user.id, orgId, role },
-      update: { role },
+  if (invite) {
+    // Accept the invitation using the validated, atomic invitation service.
+    await inviteService.acceptInvite({
+      token: invite.token,
+      userId: user.id,
     });
-    await prisma.teamInvite.updateMany({
-      where: { email, orgId, acceptedAt: null },
-      data: { acceptedAt: new Date() },
-    });
-  } else {
-    // Create personal workspace so the user can start using the product immediately.
+  } else if (!user.organizationId) {
+    // Create a personal workspace when the user has no active organization.
     const slug = `${slugify(req.body.name)}-${user.id}`;
+
     const org = await prisma.organization.create({
       data: {
         name: `${req.body.name.trim()}'s workspace`,
@@ -164,24 +168,33 @@ const register = asyncHandler(async (req, res) => {
         trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
       },
     });
-    await prisma.user.update({ where: { id: user.id }, data: { organizationId: org.id, role: "OWNER" } });
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        organizationId: org.id,
+        role: "OWNER",
+      },
+    });
+
     await prisma.orgMembership.create({
-      data: { userId: user.id, orgId: org.id, role: "OWNER" },
+      data: {
+        userId: user.id,
+        orgId: org.id,
+        role: "OWNER",
+      },
     });
   }
-
-  // Auto-accept any other pending invites matching this email.
-  await acceptPendingInviteForUser(user.id, user.email);
 
   // Seed default notification preferences (5 categories × 3 channels = 15 rows, all enabled).
   const finalUser = await prisma.user.findUnique({ where: { id: user.id } });
   await seedDefaultPreferences(user.id, finalUser.organizationId);
 
-  if (user.organizationId) {
+  if (finalUser.organizationId) {
     await prisma.subscription.upsert({
-      where: { orgId: user.organizationId },
+      where: { orgId: finalUser.organizationId },
       create: {
-        orgId: user.organizationId,
+        orgId: finalUser.organizationId,
         userId: user.id,
         plan: "FREE",
         status: "TRIALING",
@@ -193,7 +206,7 @@ const register = asyncHandler(async (req, res) => {
 
   await dispatchNotification({
     userId: user.id,
-    orgId: user.organizationId,
+    orgId: finalUser.organizationId,
     type: "WELCOME",
     category: "system",
     message: "Your account is ready to use.",
@@ -202,7 +215,7 @@ const register = asyncHandler(async (req, res) => {
 
   await recordAudit({
     userId: user.id,
-    orgId: user.organizationId,
+    orgId: finalUser.organizationId,
     action: "user.register",
     entityType: "User",
     entityId: user.id,
@@ -210,12 +223,36 @@ const register = asyncHandler(async (req, res) => {
     userAgent: req.headers["user-agent"],
   });
 
-  publishAuthEvent(user, "USER_JOINED");
+  publishAuthEvent(finalUser, "USER_JOINED");
 
-  return response.created(res, {
-    token: generateToken(user),
-    user: getSafeUser(user),
-  }, { registered: true });
+  const session = await sessionService.createSession({
+    userId: finalUser.id,
+    ipAddress: req.ip,
+    userAgent: req.headers["user-agent"],
+  });
+
+  return response.created(
+    res,
+    {
+      token: generateToken(finalUser, session.id),
+      user: getSafeUser(finalUser),
+    },
+    { registered: true },
+  );
+});
+
+// Public: lets the registration form show what the invite token holder was invited to.
+const getInviteInfo = asyncHandler(async (req, res) => {
+  const invite = await inviteService.getInvite(req.params.token);
+  const org = await prisma.organization.findUnique({
+    where: { id: invite.orgId },
+    select: { name: true },
+  });
+  return response.success(res, {
+    email: invite.email,
+    employeeId: invite.employeeId,
+    organizationName: org?.name,
+  });
 });
 
 const login = asyncHandler(async (req, res) => {
@@ -225,7 +262,10 @@ const login = asyncHandler(async (req, res) => {
     throw new AppError("Invalid email or password.", 401);
   }
   await checkLock(user);
-  const passwordMatches = await bcrypt.compare(req.body.password, user.password);
+  const passwordMatches = await bcrypt.compare(
+    req.body.password,
+    user.password,
+  );
   if (!passwordMatches) {
     await recordFailedLogin(user.id);
     throw new AppError("Invalid email or password.", 401);
@@ -255,7 +295,7 @@ const login = asyncHandler(async (req, res) => {
     userAgent: req.headers["user-agent"],
   });
   return response.success(res, {
-    token: generateToken(user),
+    token: generateToken(user, session.id),
     sessionToken: session.token,
     user: getSafeUser(user),
   });
@@ -266,7 +306,9 @@ const forgotPassword = asyncHandler(async (req, res) => {
   const user = await prisma.user.findUnique({ where: { email } });
   // Always return the same message to avoid account enumeration.
   if (!user) {
-    return response.success(res, { message: "If that email exists, a reset link has been sent." });
+    return response.success(res, {
+      message: "If that email exists, a reset link has been sent.",
+    });
   }
   const rawToken = crypto.randomBytes(32).toString("hex");
   const tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
@@ -278,22 +320,41 @@ const forgotPassword = asyncHandler(async (req, res) => {
     },
   });
   await sendResetEmail(user.email, buildResetUrl(rawToken));
-  return response.success(res, { message: "If that email exists, a reset link has been sent." });
+  return response.success(res, {
+    message: "If that email exists, a reset link has been sent.",
+  });
 });
 
 const resetPassword = asyncHandler(async (req, res) => {
-  const tokenHash = crypto.createHash("sha256").update(req.body.token).digest("hex");
+  const tokenHash = crypto
+    .createHash("sha256")
+    .update(req.body.token)
+    .digest("hex");
   const user = await prisma.user.findFirst({
-    where: { passwordResetToken: tokenHash, passwordResetExpires: { gt: new Date() } },
+    where: {
+      passwordResetToken: tokenHash,
+      passwordResetExpires: { gt: new Date() },
+    },
   });
-  if (!user) throw new AppError("The reset token is invalid or has expired.", 400);
+  if (!user)
+    throw new AppError("The reset token is invalid or has expired.", 400);
   const password = await bcrypt.hash(req.body.password, 12);
   const updated = await prisma.user.update({
     where: { id: user.id },
-    data: { password, passwordResetToken: null, passwordResetExpires: null, isVerified: true },
+    data: {
+      password,
+      passwordResetToken: null,
+      passwordResetExpires: null,
+      isVerified: true,
+    },
   });
   // Invalidate all existing sessions on password change.
   await prisma.session.deleteMany({ where: { userId: updated.id } });
+  const session = await sessionService.createSession({
+    userId: updated.id,
+    ipAddress: req.ip,
+    userAgent: req.headers["user-agent"],
+  });
   await dispatchNotification({
     userId: updated.id,
     orgId: updated.organizationId,
@@ -310,7 +371,11 @@ const resetPassword = asyncHandler(async (req, res) => {
     entityId: updated.id,
     ipAddress: req.ip,
   });
-  return response.success(res, { token: generateToken(updated), user: getSafeUser(updated) });
+  return response.success(res, {
+    token: generateToken(updated, session.id),
+    sessionToken: session.token,
+    user: getSafeUser(updated),
+  });
 });
 
 const me = asyncHandler(async (req, res) => {
@@ -318,18 +383,56 @@ const me = asyncHandler(async (req, res) => {
     where: { id: req.user.id },
     include: {
       organization: {
-        select: { id: true, name: true, slug: true, plan: true, status: true, logo: true },
+        select: {
+          id: true,
+          name: true,
+          slug: true,
+          plan: true,
+          status: true,
+          logo: true,
+        },
       },
     },
   });
-  if (!user) throw new AppError("User not found.", 404);
-  return response.success(res, { user: getSafeUser(user), organization: user.organization });
+
+  if (!user) {
+    throw new AppError("User not found.", 404);
+  }
+
+  let orgRole = null;
+
+  if (user.organizationId) {
+    const membership = await prisma.orgMembership.findUnique({
+      where: {
+        userId_orgId: {
+          userId: user.id,
+          orgId: user.organizationId,
+        },
+      },
+      select: {
+        role: true,
+      },
+    });
+
+    orgRole = membership?.role ?? null;
+  }
+
+  return response.success(res, {
+    user: {
+      ...getSafeUser(user),
+      orgRole,
+    },
+    organization: user.organization,
+  });
 });
 
 const ensureOtpUser = async (email) => {
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) return existing;
-  const placeholder = await bcrypt.hash(crypto.randomBytes(16).toString("hex"), 12);
+  const placeholder = await bcrypt.hash(
+    crypto.randomBytes(16).toString("hex"),
+    12,
+  );
   return prisma.user.create({
     data: {
       name: "Pending User",
@@ -344,7 +447,10 @@ const ensureOtpUser = async (email) => {
 const sendOtp = asyncHandler(async (req, res) => {
   const email = req.body.email.toLowerCase();
   const user = await ensureOtpUser(email);
-  if (user.emailOtpLastSentAt && Date.now() - new Date(user.emailOtpLastSentAt).getTime() < 60 * 1000) {
+  if (
+    user.emailOtpLastSentAt &&
+    Date.now() - new Date(user.emailOtpLastSentAt).getTime() < 60 * 1000
+  ) {
     throw new AppError("Please wait before requesting another OTP.", 429);
   }
   const otp = `${Math.floor(100000 + Math.random() * 900000)}`;
@@ -370,7 +476,10 @@ const verifyOtp = asyncHandler(async (req, res) => {
     throw new AppError("Email and OTP are required.", 400);
   }
   const email = req.body.email.toLowerCase();
-  const tokenHash = crypto.createHash("sha256").update(req.body.otp).digest("hex");
+  const tokenHash = crypto
+    .createHash("sha256")
+    .update(req.body.otp)
+    .digest("hex");
   const user = await prisma.user.findUnique({
     where: { email },
   });
@@ -408,7 +517,7 @@ const verifyOtp = asyncHandler(async (req, res) => {
 
       throw new AppError(
         "Too many invalid OTP attempts. Please request a new OTP.",
-        400
+        400,
       );
     }
 
@@ -431,8 +540,20 @@ const verifyOtp = asyncHandler(async (req, res) => {
     },
   });
   const isPending = updated.name === "Pending User";
+
+  let session = null;
+
+  if (!isPending) {
+    session = await sessionService.createSession({
+      userId: updated.id,
+      ipAddress: req.ip,
+      userAgent: req.headers["user-agent"],
+    });
+  }
+
   return response.success(res, {
-    token: isPending ? undefined : generateToken(updated),
+    token: session ? generateToken(updated, session.id) : undefined,
+    sessionToken: session?.token,
     user: isPending ? undefined : getSafeUser(updated),
     pending: isPending,
   });
@@ -446,14 +567,19 @@ const changePassword = asyncHandler(async (req, res) => {
   // Allow them to set a password without providing the current one.
   const isOAuthUser = !!user.provider;
   if (!isOAuthUser) {
-    if (!currentPassword) throw new AppError("Current password is required.", 400);
+    if (!currentPassword)
+      throw new AppError("Current password is required.", 400);
     const matches = await bcrypt.compare(currentPassword, user.password);
     if (!matches) throw new AppError("Current password is incorrect.", 401);
   }
-  if (newPassword.length < 8) throw new AppError("New password must be at least 8 characters.", 400);
+  if (newPassword.length < 8)
+    throw new AppError("New password must be at least 8 characters.", 400);
   const password = await bcrypt.hash(newPassword, 12);
   // Clear provider so the account can now be used with password login too.
-  await prisma.user.update({ where: { id: user.id }, data: { password, provider: null } });
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { password, provider: null },
+  });
   await prisma.session.deleteMany({ where: { userId: user.id } });
   await recordAudit({
     userId: user.id,
@@ -463,13 +589,25 @@ const changePassword = asyncHandler(async (req, res) => {
     entityId: user.id,
     ipAddress: req.ip,
   });
-  return response.success(res, { message: "Password updated. Please sign in again." });
+  return response.success(res, {
+    message: "Password updated. Please sign in again.",
+  });
 });
 
 const logout = asyncHandler(async (req, res) => {
-  if (req.sessionToken) {
-    await prisma.session.deleteMany({ where: { tokenHash: sessionService.hashToken(req.sessionToken) } });
+  // Always clear the browser cookie, even if the token is missing or expired.
+  clearAuthCookie(res);
+
+  // Revoke the active session when a valid authenticated session exists.
+  if (req.sessionId && req.user?.id) {
+    await prisma.session.deleteMany({
+      where: {
+        id: req.sessionId,
+        userId: req.user.id,
+      },
+    });
   }
+
   return response.success(res, { message: "Signed out." });
 });
 
@@ -483,10 +621,22 @@ const deleteAccount = asyncHandler(async (req, res) => {
     prisma.session.deleteMany({ where: { userId: user.id } }),
     prisma.apiKey.deleteMany({ where: { userId: user.id } }),
     prisma.teamInvite.deleteMany({ where: { invitedById: user.id } }),
-    prisma.lead.updateMany({ where: { addedById: user.id }, data: { addedById: null } }),
-    prisma.lead.updateMany({ where: { assignedToId: user.id }, data: { assignedToId: null } }),
-    prisma.product.updateMany({ where: { userId: user.id }, data: { userId: null } }),
-    prisma.priceBook.updateMany({ where: { userId: user.id }, data: { userId: null } }),
+    prisma.lead.updateMany({
+      where: { addedById: user.id },
+      data: { addedById: null },
+    }),
+    prisma.lead.updateMany({
+      where: { assignedToId: user.id },
+      data: { assignedToId: null },
+    }),
+    prisma.product.updateMany({
+      where: { userId: user.id },
+      data: { userId: null },
+    }),
+    prisma.priceBook.updateMany({
+      where: { userId: user.id },
+      data: { userId: null },
+    }),
     prisma.user.delete({ where: { id: user.id } }),
   ]);
   return response.success(res, { message: "Account deleted." });
@@ -515,7 +665,7 @@ const googleLogin = asyncHandler(async (req, res) => {
   if (!user) {
     const randomPassword = await bcrypt.hash(
       crypto.randomBytes(32).toString("hex"),
-      12
+      12,
     );
 
     const org = await prisma.organization.create({
@@ -528,9 +678,7 @@ const googleLogin = asyncHandler(async (req, res) => {
         contactEmail: email,
         plan: "FREE",
         status: "TRIALING",
-        trialEndsAt: new Date(
-          Date.now() + 14 * 24 * 60 * 60 * 1000
-        ),
+        trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
       },
     });
 
@@ -560,13 +708,14 @@ const googleLogin = asyncHandler(async (req, res) => {
   });
 
   return response.success(res, {
-    token: generateToken(user),
+    token: generateToken(user,session.id),
     sessionToken: session.token,
     user: getSafeUser(user),
   });
 });
 
 module.exports = {
+  getInviteInfo,
   register,
   login,
   googleLogin,

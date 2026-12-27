@@ -45,6 +45,7 @@ export const orgStore = {
 };
 
 export function clearAuthState() {
+  tokenStore.clear();
   localStorage.removeItem('authToken');
   localStorage.removeItem('user');
 }

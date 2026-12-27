@@ -1,14 +1,19 @@
 const jwt = require("jsonwebtoken");
 
-const generateToken = (user) => {
+const generateToken = (user, sessionId) => {
   if (!user || !user.id) {
     throw new Error("generateToken requires a user object with an id.");
+  }
+
+  if (!sessionId) {
+    throw new Error("generateToken requires a session ID.");
   }
 
   return jwt.sign(
     {
       id: user.id,
       userId: user.id,
+      sid: Number(sessionId),
       email: user.email,
       role: user.role,
       name: user.name,

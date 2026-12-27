@@ -26,11 +26,11 @@ test("generated JWT contains the configured expiry", () => {
   process.env.JWT_EXPIRE = "1s";
 
   const token = generateToken({
-    id: 1,
-    email: "test@example.com",
-    role: "MEMBER",
-    name: "Test User",
-  });
+  id: 1,
+  email: "test@example.com",
+  role: "MEMBER",
+  name: "Test User",
+}, 123);
 
   const decoded = jwt.decode(token);
 

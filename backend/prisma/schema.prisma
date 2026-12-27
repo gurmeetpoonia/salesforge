@@ -150,14 +150,16 @@ model Organization {
 
 model OrgMembership {
   id       Int          @id @default(autoincrement())
-  userId   Int
-  orgId    Int
-  role     OrgRole      @default(MEMBER)
+  userId     Int
+  orgId      Int
+  employeeId String?
+  role       OrgRole      @default(MEMBER)
   joinedAt DateTime     @default(now())
   org      Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
   user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, orgId])
+  @@unique([orgId, employeeId])
   @@index([orgId])
   @@map("org_memberships")
 }
@@ -166,6 +168,7 @@ model TeamInvite {
   id          Int          @id @default(autoincrement())
   orgId       Int
   email       String
+  employeeId  String?
   role        OrgRole      @default(MEMBER)
   token       String       @unique
   invitedById Int

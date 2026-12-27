@@ -11,6 +11,7 @@ import {
   api,
   clearAuthState,
   orgStore,
+  tokenStore,
   unwrap,
   userStore,
 } from "../lib/api";
@@ -37,7 +38,7 @@ export const AuthProvider = ({ children }) => {
 
       return data;
     } catch {
-  clearAuthState();
+      clearAuthState();
       setUser(null);
       setOrganization(null);
       return null;
@@ -55,10 +56,8 @@ export const AuthProvider = ({ children }) => {
       setError(null);
 
       try {
-        const data = await unwrap(
-          api.post("/auth/login", { email, password }),
-        );
-
+        const data = await unwrap(api.post("/auth/login", { email, password }));
+        tokenStore.set(data.token);
         setUser(data.user);
         userStore.set(data.user);
 
@@ -78,7 +77,7 @@ export const AuthProvider = ({ children }) => {
 
       try {
         const data = await unwrap(api.post("/auth/register", payload));
-
+        tokenStore.set(data.token);
         setUser(data.user);
         userStore.set(data.user);
 
@@ -127,13 +126,22 @@ export const AuthProvider = ({ children }) => {
       updateUser,
       updateOrganization,
       isAuthenticated: Boolean(user),
+
+      // Global application permissions (keep existing behaviour).
       isOwner: user?.role === "OWNER",
       isAdmin: user?.role === "ADMIN" || user?.role === "OWNER",
-      isMember:
-        user && ["OWNER", "ADMIN", "MEMBER"].includes(user.role),
+      isMember: user && ["OWNER", "ADMIN", "MEMBER"].includes(user.role),
       isViewer:
-        user &&
-        ["OWNER", "ADMIN", "MEMBER", "VIEWER"].includes(user.role),
+        user && ["OWNER", "ADMIN", "MEMBER", "VIEWER"].includes(user.role),
+
+      // Active organization permissions.
+      orgRole: user?.orgRole ?? null,
+      isOrgOwner: user?.orgRole === "OWNER",
+      isOrgAdmin: ["OWNER", "ADMIN"].includes(user?.orgRole),
+      isOrgMember: ["OWNER", "ADMIN", "MEMBER"].includes(user?.orgRole),
+      isOrgViewer: ["OWNER", "ADMIN", "MEMBER", "VIEWER"].includes(
+        user?.orgRole,
+      ),
     }),
     [
       user,
@@ -149,11 +157,7 @@ export const AuthProvider = ({ children }) => {
     ],
   );
 
-  return (
-    <AuthContext.Provider value={value}>
-      {children}
-    </AuthContext.Provider>
-  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = () => {
