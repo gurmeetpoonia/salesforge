@@ -6,7 +6,7 @@ import {
   Calendar, Zap, Workflow, Sparkles, Bell, Plug,
   TrendingUp, Search, Package, FileText as QuoteIcon, BookOpen, TrendingUp as AnalyticsIcon,
   UsersRound, Map, Target, DollarSign, Phone, FolderOpen, FileSignature,
-  MessageCircle, Ticket, Megaphone, Heart, Brain, Ban, X, Inbox,
+  MessageCircle, Ticket, Megaphone, Heart, Brain, Ban, X, Inbox, ChevronDown,
 } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { inboxService } from "@/services";
@@ -21,13 +21,16 @@ const NAV = [
   { name: "Quotes", icon: QuoteIcon, path: "/quotes" },
   { name: "Products", icon: Package, path: "/products" },
   { name: "Playbooks", icon: BookOpen, path: "/playbooks" },
-  { name: "Monitoring", icon: Activity, path: "/monitoring", adminOnly: true },
   { name: "Analytics", icon: AnalyticsIcon, path: "/analytics" },
   { name: "Activities", icon: Activity, path: "/activities" },
   { name: "Calendar", icon: Calendar, path: "/calendar" },
   { name: "Organizations", icon: Building2, path: "/organizations" },
   { name: "Contacts", icon: UsersRound, path: "/contacts" },
   { name: "Territories", icon: Map, path: "/territories" },
+  { name: "Monitoring", icon: Activity, path: "/monitoring", collapsible: true, children: [
+    { name: "Overview", icon: Activity, path: "/monitoring" },
+    { name: "API Performance", icon: AnalyticsIcon, path: "/monitoring/performance" },
+  ] },
   { name: "Sales", icon: null, children: [
     { name: "Quotas", icon: Target, path: "/quotas" },
     { name: "Commissions", icon: DollarSign, path: "/commissions" },
@@ -88,6 +91,15 @@ useEffect(() => {
   setIsExpanded(location.pathname === "/monitoring");
 }, [location.pathname]);
   const [inboxUnread, setInboxUnread] = useState(0);
+  const [openGroups, setOpenGroups] = useState(() => ({
+    Monitoring: location.pathname.startsWith("/monitoring"),
+  }));
+
+  useEffect(() => {
+    if (location.pathname.startsWith("/monitoring")) {
+      setOpenGroups((prev) => (prev.Monitoring ? prev : { ...prev, Monitoring: true }));
+    }
+  }, [location.pathname]);
 
   // Unread replies badge on the Inbox menu item. Refreshes every minute and
   // whenever the Inbox page reports a change (window event "inbox:changed").
@@ -155,6 +167,70 @@ useEffect(() => {
       {/* Navigation List */}
       <nav className="flex flex-1 flex-col gap-1">
         {visibleNav.map((item) => {
+          if (item.collapsible && item.children) {
+            const isOpen = Boolean(openGroups[item.name]);
+            const isGroupActive =
+              location.pathname === item.path ||
+              item.children.some((child) => location.pathname === child.path);
+            const handleGroupClick = () => {
+              if (location.pathname === item.path && isOpen) {
+                setOpenGroups((prev) => ({ ...prev, [item.name]: false }));
+              } else {
+                setOpenGroups((prev) => ({ ...prev, [item.name]: true }));
+                if (item.path) navigate(item.path);
+              }
+            };
+            return (
+              <div key={item.name}>
+                <button
+                  type="button"
+                  onClick={handleGroupClick}
+                  className={`group relative flex w-full items-center rounded-2xl px-4 py-3 text-sm font-medium transition-colors duration-300 ${
+                    isExpanded || isMobileOpen ? "justify-start" : "justify-center"
+                  } ${
+                    isGroupActive
+                      ? "bg-teal-50 text-teal-700 shadow-sm dark:bg-teal-500/10 dark:text-teal-300"
+                      : "text-gray-600 hover:bg-white hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700"
+                  }`}
+                  title={isExpanded || isMobileOpen ? undefined : item.name}
+                >
+                  {item.icon && (
+                    <item.icon className={`h-5 w-5 shrink-0 ${isExpanded || isMobileOpen ? "mr-3" : ""}`} />
+                  )}
+                  {(isExpanded || isMobileOpen) && (
+                    <>
+                      <span className="truncate">{item.name}</span>
+                      <ChevronDown
+                        className={`ml-auto h-4 w-4 shrink-0 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}
+                      />
+                    </>
+                  )}
+                </button>
+                {isOpen && (isExpanded || isMobileOpen) && (
+                  <div className="ml-5 mt-1 flex flex-col gap-1 border-l border-gray-300 pl-3 dark:border-gray-700">
+                    {item.children.map((child) => {
+                      const isActive = location.pathname === child.path;
+                      return (
+                        <button
+                          key={child.path}
+                          type="button"
+                          onClick={() => handleNavClick(child.path)}
+                          className={`group relative flex w-full items-center justify-start rounded-xl px-3 py-2 text-sm font-medium transition-colors duration-200 ${
+                            isActive
+                              ? "bg-teal-50 text-teal-700 shadow-sm dark:bg-teal-500/10 dark:text-teal-300"
+                              : "text-gray-600 hover:bg-white hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700"
+                          }`}
+                        >
+                          {child.icon && <child.icon className="mr-2 h-4 w-4 shrink-0" />}
+                          <span className="truncate">{child.name}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          }
           if (item.children) {
             return (
               <div key={item.name}>
