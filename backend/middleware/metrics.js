@@ -1,5 +1,6 @@
 // Auto-increment counters and observe response time on every request.
 const metrics = require("../utils/metrics");
+const monitorStore = require("../utils/monitorStore");
 const { cache } = require("../utils/cache");
 
 const metricsMiddleware = (req, res, next) => {
@@ -9,6 +10,7 @@ const metricsMiddleware = (req, res, next) => {
     const route = req.route?.path || req.path || "unknown";
     const method = req.method;
     const status = res.statusCode;
+    monitorStore.record(req, res, durationMs);
     const family = `${Math.floor(status / 100)}xx`;
     metrics.inc("http_requests_total", 1, { method, route, status: family });
     metrics.observe("http_request_duration_ms", durationMs, { method, route });
