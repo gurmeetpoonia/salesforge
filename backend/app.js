@@ -79,6 +79,7 @@ const webhookIncomingRoutes = require("./routes/webhookIncomingRoutes");
 const workflowRoutes = require("./routes/workflowRoutes");
 const suppressionRoutes = require("./routes/suppressionRoutes");
 const chatRoutes = require("./routes/chatRoutes");
+const chatConversationRoutes = require("./routes/chatConversationRoutes");
 const pushRoutes = require("./routes/pushRoutes");
 
 // Optional feature routes
@@ -239,6 +240,7 @@ app.use("/api/onboarding", onboardingRoutes);
 app.use("/api/changelog", changelogRoutes);
 app.use("/api/gdpr", gdprRoutes);
 app.use("/api/ai/chat", chatRoutes);
+app.use("/api/chat/conversations", chatConversationRoutes);
 
 if (aiRoutes) app.use("/api/ai", aiRoutes);
 if (blockchainRoutes) app.use("/api/blockchain", blockchainRoutes);
