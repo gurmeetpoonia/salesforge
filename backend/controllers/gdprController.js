@@ -22,7 +22,7 @@ const exportOrgData = asyncHandler(async (req, res) => {
   const payload = {
     exportedAt: new Date().toISOString(),
     organization: org,
-    users: users.map((u) => ({ ...u, password: undefined })),
+    users: users.map((u) => ({ ...u, password: undefined, twoFactorSecret: undefined, twoFactorBackupCodes: undefined, passwordResetToken: undefined, emailVerificationToken: undefined })),
     leads, deals, activities, webhooks, apiKeys: apiKeys.map((k) => ({ ...k, keyHash: undefined })),
     workflows, sequences, templates, comments, notifications,
   };

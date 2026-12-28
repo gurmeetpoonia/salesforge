@@ -71,6 +71,7 @@ export const teamService = {
   updateMember: (id, data) => unwrap(api.patch(`/team/members/${id}`, data)),
   removeMember: (id) => unwrap(api.delete(`/team/members/${id}`)),
   invites: () => unwrap(api.get("/team/invites")),
+  createEmployee: (data) => unwrap(api.post("/team/members", data)),
   sendInvite: (data) => unwrap(api.post("/team/invites", data)),
   revokeInvite: (id) => unwrap(api.delete(`/team/invites/${id}`)),
   acceptInvite: (token) => unwrap(api.post("/team/invites/accept", { token })),

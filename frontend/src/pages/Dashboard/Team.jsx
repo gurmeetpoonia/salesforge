@@ -16,8 +16,18 @@ import {
   UptoEmptyState,
   UptoCard,
 } from "@/components/UI/UptoHooks";
-import { Users, UserPlus, X, Crown, Mail, Copy, CheckCircle, AlertCircle } from "lucide-react";
+import {
+  Users,
+  UserPlus,
+  X,
+  Crown,
+  Mail,
+  Copy,
+  CheckCircle,
+  AlertCircle,
+} from "lucide-react";
 import { toast } from "sonner";
+import AddEmployeeForm from "@/components/team/AddEmployeeForm";
 
 const ROLE_TONES = {
   OWNER: "brand",
@@ -27,14 +37,8 @@ const ROLE_TONES = {
 };
 
 const Team = () => {
-  const {
-    user,
-    isAdmin,
-    isOwner,
-    organization,
-    updateOrganization,
-  } = useAuth();
-
+  const { user, isOrgAdmin, isOrgOwner, organization, updateOrganization } =
+    useAuth();
   const s = useUptoStyles();
   const { darkMode } = s;
 
@@ -44,7 +48,8 @@ const Team = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState("OWNER");
+  const [employeeId, setEmployeeId] = useState("");
+  const [role, setRole] = useState("MEMBER");
   const [orgName, setOrgName] = useState(organization?.name || "");
   const [website, setWebsite] = useState(organization?.website || "");
   const [saving, setSaving] = useState(false);
@@ -54,11 +59,12 @@ const Team = () => {
 
   const load = useCallback(async () => {
     setLoading(true);
+    setError(null);
 
     try {
       const [m, i, u] = await Promise.all([
         teamService.members(),
-        teamService.invites(),
+        isOrgAdmin ? teamService.invites() : Promise.resolve([]),
         usageService.summary(),
       ]);
 
@@ -70,7 +76,7 @@ const Team = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isOrgAdmin]);
 
   useEffect(() => {
     load();
@@ -85,7 +91,9 @@ const Team = () => {
           if (payload) {
             const displayName = payload.name || payload.email;
             const displayRole = payload.role ? ` as ${payload.role}` : "";
-            toast.success(`🎉 ${displayName} successfully added to the team${displayRole}!`);
+            toast.success(
+              `🎉 ${displayName} successfully added to the team${displayRole}!`,
+            );
           }
         }
       },
@@ -101,7 +109,11 @@ const Team = () => {
     setInviteResult(null);
 
     try {
-      const res = await teamService.sendInvite({ email, role });
+      const res = await teamService.sendInvite({
+        email,
+        employeeId: employeeId.trim() || null,
+        role,
+      });
       setInviteResult({ email, ...res });
 
       if (res.emailSkipped) {
@@ -111,6 +123,8 @@ const Team = () => {
       }
 
       setEmail("");
+      setEmployeeId("");
+      setRole("MEMBER");
       await load();
     } catch (err) {
       toast.error(err.message);
@@ -205,7 +219,7 @@ const Team = () => {
   return (
     <UptoPage>
       <UptoHero
-        title="Team & workspace"
+        title={isOrgAdmin ? "Admin Portal" : "Team"}
         subtitle="Invite teammates, manage roles, and configure your workspace."
         darkMode={darkMode}
         actions={
@@ -239,7 +253,9 @@ const Team = () => {
                     <thead className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                       <tr>
                         <th className="py-3 px-2">Name</th>
+                        <th className="py-3 px-2">Employee ID</th>
                         <th className="py-3 px-2">Email</th>
+                        <th className="py-3 px-2">Phone</th>
                         <th className="py-3 px-2">Role</th>
                         <th className="py-3 px-2">2FA</th>
                         <th className="py-3 px-2 text-right">Actions</th>
@@ -249,9 +265,7 @@ const Team = () => {
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {members.map((m) => (
                         <tr key={m.id}>
-                          <td
-                            className={`py-3 px-2 font-medium ${s.heading}`}
-                          >
+                          <td className={`py-3 px-2 font-medium ${s.heading}`}>
                             <div className="flex items-center gap-2">
                               {m.role === "OWNER" && (
                                 <Crown className="h-3 w-3 text-amber-500" />
@@ -266,11 +280,13 @@ const Team = () => {
                           </td>
 
                           <td className={`py-3 px-2 ${s.body}`}>
-                            {m.email}
+                            {m.employeeId || "—"}
                           </td>
 
+                          <td className={`py-3 px-2 ${s.body}`}>{m.email}</td>
+                          <td className={`py-3 px-2 ${s.body}`}>{m.mobile || "—"}</td>
                           <td className="py-3 px-2">
-                            {isOwner && m.id !== user?.id ? (
+                            {isOrgOwner && m.id !== user?.id ? (
                               <select
                                 value={m.role}
                                 onChange={(e) =>
@@ -283,7 +299,7 @@ const Team = () => {
                                     <option key={r} value={r}>
                                       {r}
                                     </option>
-                                  )
+                                  ),
                                 )}
                               </select>
                             ) : (
@@ -302,7 +318,7 @@ const Team = () => {
                           </td>
 
                           <td className="py-3 px-2 text-right">
-                            {isOwner && m.id !== user?.id && (
+                            {isOrgOwner && m.id !== user?.id && (
                               <UptoButton
                                 variant="ghost"
                                 onClick={() => removeMember(m.id)}
@@ -321,7 +337,11 @@ const Team = () => {
             </UptoCard>
           </div>
 
-          <div>
+          {isOrgAdmin && (
+            <div>
+              <UptoSectionHeading label="Add employee" darkMode={darkMode} />
+              <AddEmployeeForm canCreateAdmin={isOrgOwner} onAdded={load} />
+
               <UptoSectionHeading label="Invite" darkMode={darkMode} />
 
               <UptoCard>
@@ -334,19 +354,29 @@ const Team = () => {
                     onChange={(e) => setEmail(e.target.value)}
                     required
                   />
+                  <UptoInput
+                    label="Employee ID"
+                    placeholder="e.g. EMP-001"
+                    value={employeeId}
+                    onChange={(e) => setEmployeeId(e.target.value)}
+                    maxLength={50}
+                  />
 
                   <UptoSelect
                     label="Role"
                     value={role}
                     onChange={(e) => setRole(e.target.value)}
                   >
-                    <option value="OWNER">Owner — complete control</option>
                     <option value="ADMIN">Admin — full access</option>
                     <option value="MEMBER">Member — create &amp; edit</option>
                     <option value="VIEWER">Viewer — read only</option>
                   </UptoSelect>
 
-                  <UptoButton type="submit" className="w-full" disabled={sendingInvite}>
+                  <UptoButton
+                    type="submit"
+                    className="w-full"
+                    disabled={sendingInvite}
+                  >
                     <Mail className="h-4 w-4" />
                     {sendingInvite ? "Sending..." : "Send Invite via Email"}
                   </UptoButton>
@@ -354,35 +384,58 @@ const Team = () => {
 
                 {/* Invite result feedback */}
                 {inviteResult && (
-                  <div className={`mt-4 rounded-xl border p-4 ${
-                    inviteResult.emailSkipped
-                      ? darkMode ? "border-amber-700/50 bg-amber-900/20" : "border-amber-200 bg-amber-50"
-                      : darkMode ? "border-emerald-700/50 bg-emerald-900/20" : "border-emerald-200 bg-emerald-50"
-                  }`}>
+                  <div
+                    className={`mt-4 rounded-xl border p-4 ${
+                      inviteResult.emailSkipped
+                        ? darkMode
+                          ? "border-amber-700/50 bg-amber-900/20"
+                          : "border-amber-200 bg-amber-50"
+                        : darkMode
+                          ? "border-emerald-700/50 bg-emerald-900/20"
+                          : "border-emerald-200 bg-emerald-50"
+                    }`}
+                  >
                     <div className="flex items-start gap-3">
-                      {inviteResult.emailSkipped
-                        ? <AlertCircle className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
-                        : <CheckCircle className="h-5 w-5 text-emerald-500 mt-0.5 shrink-0" />}
+                      {inviteResult.emailSkipped ? (
+                        <AlertCircle className="h-5 w-5 text-amber-500 mt-0.5 shrink-0" />
+                      ) : (
+                        <CheckCircle className="h-5 w-5 text-emerald-500 mt-0.5 shrink-0" />
+                      )}
                       <div className="flex-1 min-w-0">
                         {inviteResult.emailSkipped ? (
                           <>
-                            <p className={`text-sm font-semibold ${darkMode ? "text-amber-400" : "text-amber-700"}`}>
+                            <p
+                              className={`text-sm font-semibold ${darkMode ? "text-amber-400" : "text-amber-700"}`}
+                            >
                               SMTP not configured — share invite link manually
                             </p>
-                            <p className={`text-xs mt-1 ${darkMode ? "text-amber-500/80" : "text-amber-600"}`}>
-                              To enable email delivery, add EMAIL_USER and EMAIL_PASS to your backend .env file.
+                            <p
+                              className={`text-xs mt-1 ${darkMode ? "text-amber-500/80" : "text-amber-600"}`}
+                            >
+                              To enable email delivery, add EMAIL_USER and
+                              EMAIL_PASS to your backend .env file.
                             </p>
                             {inviteResult.inviteUrl && (
-                              <div className={`mt-3 rounded-lg border p-2 flex items-center gap-2 ${
-                                darkMode ? "border-slate-700 bg-slate-800" : "border-slate-200 bg-white"
-                              }`}>
-                                <p className={`text-xs truncate flex-1 font-mono ${s.muted}`}>{inviteResult.inviteUrl}</p>
+                              <div
+                                className={`mt-3 rounded-lg border p-2 flex items-center gap-2 ${
+                                  darkMode
+                                    ? "border-slate-700 bg-slate-800"
+                                    : "border-slate-200 bg-white"
+                                }`}
+                              >
+                                <p
+                                  className={`text-xs truncate flex-1 font-mono ${s.muted}`}
+                                >
+                                  {inviteResult.inviteUrl}
+                                </p>
                                 <button
                                   onClick={copyInviteLink}
                                   className={`shrink-0 flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition ${
                                     copied
                                       ? "bg-emerald-500 text-white"
-                                      : darkMode ? "bg-slate-700 text-slate-300 hover:bg-slate-600" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                      : darkMode
+                                        ? "bg-slate-700 text-slate-300 hover:bg-slate-600"
+                                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                                   }`}
                                 >
                                   <Copy className="h-3 w-3" />
@@ -392,8 +445,13 @@ const Team = () => {
                             )}
                           </>
                         ) : (
-                          <p className={`text-sm font-semibold ${darkMode ? "text-emerald-400" : "text-emerald-700"}`}>
-                            ✉️ Invite email sent to <span className="font-bold">{inviteResult.email}</span>
+                          <p
+                            className={`text-sm font-semibold ${darkMode ? "text-emerald-400" : "text-emerald-700"}`}
+                          >
+                            ✉️ Invite email sent to{" "}
+                            <span className="font-bold">
+                              {inviteResult.email}
+                            </span>
                           </p>
                         )}
                       </div>
@@ -403,30 +461,25 @@ const Team = () => {
 
                 {invites.length > 0 && (
                   <div className="mt-5">
-                    <UptoSectionHeading
-                      label="Pending"
-                      darkMode={darkMode}
-                    />
+                    <UptoSectionHeading label="Pending" darkMode={darkMode} />
 
                     <ul className="space-y-2">
                       {invites.map((inv) => (
                         <li
                           key={inv.id}
                           className={`flex items-center justify-between rounded-xl border p-2 text-sm ${
-                            darkMode
-                              ? "border-slate-800"
-                              : "border-slate-100"
+                            darkMode ? "border-slate-800" : "border-slate-100"
                           }`}
                         >
                           <div className="min-w-0">
-                            <p
-                              className={`truncate font-medium ${s.heading}`}
-                            >
+                            <p className={`truncate font-medium ${s.heading}`}>
                               {inv.email}
                             </p>
 
                             <p className={`text-xs ${s.muted}`}>
-                              {inv.role} · expires{" "}
+                              {inv.role}
+                              {inv.employeeId ? ` · ID: ${inv.employeeId}` : ""}
+                              {" · Expires "}
                               {new Date(inv.expiresAt).toLocaleDateString()}
                             </p>
                           </div>
@@ -445,15 +498,13 @@ const Team = () => {
                 )}
               </UptoCard>
             </div>
+          )}
         </div>
       </section>
 
-      {isAdmin && (
+      {isOrgAdmin && (
         <section>
-          <UptoSectionHeading
-            label="Workspace Settings"
-            darkMode={darkMode}
-          />
+          <UptoSectionHeading label="Workspace Settings" darkMode={darkMode} />
 
           <UptoCard>
             <form

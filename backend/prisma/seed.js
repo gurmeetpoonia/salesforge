@@ -58,6 +58,18 @@ const main = async () => {
   });
   console.log(`Admin user: ${adminUser.id}`);
 
+  // Ensure seeded users have organization memberships for tenantScope & org RBAC
+  await prisma.orgMembership.upsert({
+    where: { userId_orgId: { userId: demoUser.id, orgId: org.id } },
+    update: { role: "OWNER" },
+    create: { userId: demoUser.id, orgId: org.id, role: "OWNER" },
+  });
+  await prisma.orgMembership.upsert({
+    where: { userId_orgId: { userId: adminUser.id, orgId: org.id } },
+    update: { role: "ADMIN" },
+    create: { userId: adminUser.id, orgId: org.id, role: "ADMIN" },
+  });
+
   // A few tags, leads, and a deal to keep the UI populated
   await prisma.tag.upsert({
     where: { id: 1 },

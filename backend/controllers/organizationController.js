@@ -98,7 +98,7 @@ const updateOrganization = asyncHandler(async (req, res) => {
 
 const deleteOrganization = asyncHandler(async (req, res) => {
   if (req.params.id !== String(req.orgId)) throw new AppError("Organization not found.", 404);
-  if (req.user.role !== "OWNER") throw new AppError("Only owners can delete the organization.", 403);
+  if (req.orgRole !== "OWNER") throw new AppError("Only owners can delete the organization.", 403);
   await prisma.organization.update({
     where: { id: req.orgId },
     data: { status: "CANCELED" },

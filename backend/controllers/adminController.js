@@ -1,6 +1,7 @@
 const { prisma } = require("../config/postgres");
 const bcrypt = require("bcryptjs");
 const { OAuth2Client } = require("google-auth-library");
+const sessionService = require("../services/sessionService");
 const { AppError } = require("../middleware/errorHandler");
 const asyncHandler = require("../utils/asyncHandler");
 const response = require("../utils/response");
@@ -63,11 +64,18 @@ const adminGoogleLogin = asyncHandler(async (req, res) => {
     ipAddress: req.ip,
   });
 
-  const token = generateToken(user);
+  const session = await sessionService.createSession({
+  userId: user.id,
+  ipAddress: req.ip,
+  userAgent: req.headers["user-agent"],
+});
+
+const token = generateToken(user, session.id);
   setAuthCookie(res, token);
 
   return response.success(res, {
     token,
+    sessionToken: session.token,
     user: getSafeAdmin(user),
   });
 });
@@ -119,11 +127,18 @@ const adminLogin = asyncHandler(async (req, res) => {
     ipAddress: req.ip,
   });
 
-  const token = generateToken(user);
+  const session = await sessionService.createSession({
+  userId: user.id,
+  ipAddress: req.ip,
+  userAgent: req.headers["user-agent"],
+});
+
+const token = generateToken(user, session.id);
   setAuthCookie(res, token);
 
   return response.success(res, {
     token,
+      sessionToken: session.token,
     user: getSafeAdmin(user),
   });
 });

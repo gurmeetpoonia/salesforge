@@ -12,6 +12,7 @@ import ChatBot from "../components/ChatBot";
 import CommandPalette from "@/components/CommandPalette";
 
 import Login from "../pages/Auth/Login";
+import Register from "../pages/Auth/Register";
 import AdminLogin from "../pages/Auth/AdminLogin";
 import AcceptInvite from "../pages/Auth/AcceptInvite";
 import Landing from "../pages/Landing/LandingPage";
@@ -88,8 +89,8 @@ const App = () => (
         <Route path="/" element={<ErrorBoundary><RootRedirect /></ErrorBoundary>} />
         <Route path="/login-gateway" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<ErrorBoundary><Login /></ErrorBoundary>} />
-        <Route path="/signup" element={<Navigate to="/login" replace />} />
-        <Route path="/register" element={<Navigate to="/login" replace />} />
+        <Route path="/signup" element={<Navigate to="/register" replace />} />
+        <Route path="/register" element={<ErrorBoundary><Register /></ErrorBoundary>} />
         <Route path="/reset-password" element={<Navigate to="/login" replace />} />
         <Route path="/admin-login" element={<ErrorBoundary><AdminLogin /></ErrorBoundary>} />
         <Route path="/invite/accept" element={<ErrorBoundary><AcceptInvite /></ErrorBoundary>} />
@@ -158,6 +159,7 @@ const App = () => (
 
           {/* Team & billing */}
           <Route path="/team" element={<Team />} />
+          <Route path="/admin-portal" element={<Team />} />
           <Route path="/billing" element={<Billing />} />
 
           {/* Developer */}

@@ -4,8 +4,10 @@ const ctrl = require("../controllers/gdprController");
 const { protect } = require("../middleware/authMiddleware");
 const tenantScope = require("../middleware/tenant");
 
+const { permitOrg } = require("../middleware/rbac");
+
 router.use(protect, tenantScope);
 
-router.get("/export", ctrl.exportOrgData);
+router.get("/export", permitOrg("OWNER", "ADMIN"), ctrl.exportOrgData);
 
 module.exports = router;

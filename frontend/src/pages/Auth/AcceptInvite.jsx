@@ -2,7 +2,12 @@ import React, { useEffect, useState, useCallback } from "react";
 import { useSearchParams, useNavigate, Link } from "react-router-dom";
 import { teamService } from "@/services";
 import { useAuth } from "@/context/AuthContext";
-import { UptoButton, UptoSpinner, UptoCard, UptoPage } from "@/components/UI/UptoHooks";
+import {
+  UptoButton,
+  UptoSpinner,
+  UptoCard,
+  UptoPage,
+} from "@/components/UI/UptoHooks";
 import { toast } from "sonner";
 import { CheckCircle, XCircle, Users } from "lucide-react";
 
@@ -28,7 +33,9 @@ export default function AcceptInvite() {
       toast.success("🎉 You have successfully joined the team!");
     } catch (err) {
       setStatus("error");
-      setErrorMsg(err.message || "Failed to accept invite. The link may have expired.");
+      setErrorMsg(
+        err.message || "Failed to accept invite. The link may have expired.",
+      );
     }
   }, [accepted, refresh, token]);
 
@@ -54,7 +61,9 @@ export default function AcceptInvite() {
         <div className="flex flex-col items-center space-y-4">
           <UptoSpinner size="lg" />
           <p className="text-gray-500 dark:text-gray-400 text-sm">
-            {status === "loading" ? "Joining the team..." : "Verifying invite..."}
+            {status === "loading"
+              ? "Joining the team..."
+              : "Verifying invite..."}
           </p>
         </div>
       </div>
@@ -62,25 +71,47 @@ export default function AcceptInvite() {
   }
 
   if (status === "unauth") {
+    const registerUrl = `/register?inviteToken=${encodeURIComponent(token)}`;
+    const loginUrl = `/login?redirect=${encodeURIComponent(
+      `/invite/accept?token=${token}`,
+    )}`;
+
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-slate-50 via-white to-teal-50 dark:from-gray-950 dark:via-gray-900 dark:to-gray-950 px-4">
         <div className="w-full max-w-md rounded-3xl border border-gray-200/60 bg-white/80 p-8 shadow-2xl backdrop-blur-xl dark:border-gray-700/60 dark:bg-gray-900/80 text-center space-y-6">
           <div className="flex justify-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-teal-500/10 text-4xl">
-              📨
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-teal-500/10">
+              <Users className="h-8 w-8 text-teal-500" />
             </div>
           </div>
+
           <div>
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white">You're Invited!</h2>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white">
+              You're Invited!
+            </h2>
+
             <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-              Please log in to accept your team invitation and see your teammates.
+              You've received an invitation to join an organization on
+              SalesForge. Log in or create an account to continue.
             </p>
           </div>
+
           <div className="flex flex-col space-y-3">
-            <Link to={`/login?redirect=${encodeURIComponent(`/invite/accept?token=${token}`)}`}>
+            <Link to={loginUrl}>
               <UptoButton className="w-full">Log In to Accept</UptoButton>
             </Link>
+
+            <Link to={registerUrl}>
+              <UptoButton variant="outline" className="w-full">
+                Create Account
+              </UptoButton>
+            </Link>
           </div>
+
+          <p className="text-xs text-gray-500 dark:text-gray-400">
+            Already have an account? Log in using the email address that
+            received the invitation.
+          </p>
         </div>
       </div>
     );
@@ -93,7 +124,9 @@ export default function AcceptInvite() {
           <div className="flex justify-center">
             <XCircle className="h-14 w-14 text-red-500" />
           </div>
-          <h2 className="text-2xl font-bold text-red-600 dark:text-red-400">Invite Failed</h2>
+          <h2 className="text-2xl font-bold text-red-600 dark:text-red-400">
+            Invite Failed
+          </h2>
           <p className="text-sm text-gray-600 dark:text-gray-400">{errorMsg}</p>
           <div className="pt-2">
             <Link to="/dashboard">
@@ -121,7 +154,8 @@ export default function AcceptInvite() {
             Welcome to the Team! 🎉
           </h2>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-            You've successfully joined the organization. Click below to meet your teammates.
+            You've successfully joined the organization. Click below to meet
+            your teammates.
           </p>
         </div>
 

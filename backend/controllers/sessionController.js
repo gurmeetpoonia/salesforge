@@ -16,9 +16,20 @@ const revoke = asyncHandler(async (req, res) => {
 });
 
 const revokeAll = asyncHandler(async (req, res) => {
-  await prisma.session.deleteMany({ where: { userId: req.user.id } });
-  sessionService.publishSessionChange(req.user.id, "revoked_all", {});
-  return response.success(res, { message: "All other sessions revoked." });
+  await prisma.session.deleteMany({
+    where: {
+      userId: req.user.id,
+      id: { not: req.sessionId },
+    },
+  });
+
+  sessionService.publishSessionChange(req.user.id, "revoked_all", {
+    exceptSessionId: req.sessionId,
+  });
+
+  return response.success(res, {
+    message: "All other sessions revoked.",
+  });
 });
 
 module.exports = { list, revoke, revokeAll };

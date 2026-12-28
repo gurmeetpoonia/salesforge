@@ -32,5 +32,29 @@ const permit = (...allowed) => (req, res, next) => {
   }
   next();
 };
+// Checks permissions using the user's organization membership role.
+const permitOrg = (...allowedRoles) => (req, res, next) => {
+  if (!req.user) {
+    return res.status(401).json({
+      success: false,
+      message: "Authentication required.",
+    });
+  }
 
-module.exports = { permit, hasRole, ROLE_HIERARCHY };
+  if (!req.orgRole) {
+    return res.status(403).json({
+      success: false,
+      message: "Organization membership required.",
+    });
+  }
+
+  if (!allowedRoles.includes(req.orgRole)) {
+    return res.status(403).json({
+      success: false,
+      message: `Your organization role '${req.orgRole}' cannot perform this action.`,
+    });
+  }
+
+  next();
+};
+module.exports = { permit, permitOrg, hasRole, ROLE_HIERARCHY };

@@ -3,7 +3,9 @@ const router = express.Router();
 const ctrl = require("../controllers/teamController");
 const { protect } = require("../middleware/authMiddleware");
 const tenantScope = require("../middleware/tenant");
-const { permit } = require("../middleware/rbac");
+const validate = require("../middleware/validate");
+const { createEmployeeSchema } = require("../validations/teamValidation");
+const { permitOrg } = require("../middleware/rbac");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Public-ish invite routes: the receiver has NO org yet, so tenantScope would
@@ -17,18 +19,23 @@ router.get("/invites/preview/:token",   protect, ctrl.previewInvite);
 // ─────────────────────────────────────────────────────────────────────────────
 router.use(protect, tenantScope);
 
-// Org info
-router.get("/org",    ctrl.getOrg);
-router.patch("/org",  permit("OWNER", "ADMIN"), ctrl.updateOrg);
+// Organization information
+router.get("/org", ctrl.getOrg);
+router.patch("/org", permitOrg("OWNER", "ADMIN"), ctrl.updateOrg);
 
 // Members
 router.get("/members", ctrl.listMembers);
-router.patch("/members/:id", permit("OWNER"), ctrl.updateMemberRole);
-router.delete("/members/:id", permit("OWNER"), ctrl.removeMember);
+router.post(
+  "/members",
+  permitOrg("OWNER", "ADMIN"),
+  validate(createEmployeeSchema),
+  ctrl.createEmployee,
+);
+router.patch("/members/:id", permitOrg("OWNER"), ctrl.updateMemberRole);
+router.delete("/members/:id", permitOrg("OWNER"), ctrl.removeMember);
 
-// Invites
-router.get("/invites", ctrl.listInvites);
-router.post("/invites", ctrl.sendInvite);
-router.delete("/invites/:id", permit("OWNER", "ADMIN"), ctrl.revokeInvite);
-
+// Invitations
+router.get("/invites", permitOrg("OWNER", "ADMIN"), ctrl.listInvites);
+router.post("/invites", permitOrg("OWNER", "ADMIN"), ctrl.sendInvite);
+router.delete("/invites/:id", permitOrg("OWNER", "ADMIN"), ctrl.revokeInvite);
 module.exports = router;
