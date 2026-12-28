@@ -1,3 +1,4 @@
+process.env.UNSUBSCRIBE_SECRET = "campaign-schedule-unit-test-secret";
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
