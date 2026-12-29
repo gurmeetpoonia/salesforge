@@ -1,6 +1,7 @@
 // In-app only. Do not send a second email when someone replies.
 const { createHash } = require("node:crypto");
 const bus = require("./eventBus");
+const logger = require("../utils/logger");
 
 const events = {
   CAMPAIGN_COMPLETED: ["system", d => {
@@ -97,7 +98,9 @@ async function activity(type, { orgId, userId, key, ...details }, db) {
     const prepared = await prepareInApp(type, { orgId, userId, key, ...details }, prisma);
     return prepared ? await storeInApp(prisma, prepared.data, prepared.category) : null;
   } catch (err) {
-    if (err.code !== "P2002") console.warn("activity notification failed", type, err.code || err.name);
+    if (err?.code !== "P2002") {
+      logger.warn("notification.activity_failed", { type, orgId, userId, code: err?.code || err?.name || "unknown" });
+    }
     return null;
   }
 }

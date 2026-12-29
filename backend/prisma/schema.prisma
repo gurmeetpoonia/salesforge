@@ -617,9 +617,9 @@ model AnalyticsEvent {
 }
 
 model Notification {
+  id        Int       @id @default(autoincrement())
   orgId     Int?
   eventKey  String?   @unique
-  id        Int       @id @default(autoincrement())
   userId    Int
   type      String
   message   String

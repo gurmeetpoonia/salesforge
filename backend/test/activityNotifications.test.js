@@ -87,8 +87,28 @@ test("public suppression targets organization administrators", async () => {
   assert.equal(db.rows[0].link, "/settings/suppressions");
 });
 
-test("notification write failure does not replay the underlying action", async () => {
+test("retrying a hard bounce creates just one notification per owner and admin", async () => {
   const db = fixture();
+  db.user.findMany = async ({ where }) => {
+    assert.equal(where.organizationId, 2);
+    assert.deepEqual(new Set(where.role.in), new Set(["OWNER", "ADMIN"]));
+    return [{ id: 7 }, { id: 8 }];
+  };
+  db.user.findFirst = async ({ where }) => ({ id: where.id });
+  const event = { orgId: 2, reason: "BOUNCED", id: 3, key: [3, "BOUNCED"] };
+  await activity("SUPPRESSION_SAVED", event, db);
+  await activity("SUPPRESSION_SAVED", event, db);
+  assert.deepEqual(db.rows.map(row => row.userId).sort(), [7, 8]);
+  assert.equal(new Set(db.rows.map(row => row.eventKey)).size, 2);
+});
+
+test("notification write failure does not replay the underlying action", async (t) => {
+  const db = fixture();
+  const warn = t.mock.method(require("../utils/logger"), "warn", () => {});
   db.notification.create = async () => { throw new Error("offline"); };
   assert.equal(await activity("SCRAPER_FAILED", context, db), null);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.deepEqual(warn.mock.calls[0].arguments, [
+    "notification.activity_failed", { ...context, type: "SCRAPER_FAILED", code: "Error" },
+  ]);
 });
